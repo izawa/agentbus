@@ -434,7 +434,7 @@ Linux での検証は行っていません。
 
 ### 12.3 段階4の結果
 
-2026-12-07 に、Opus 1 対 Codex 3 で本ソフト自身の改善を委譲しました。作業は README の作成、通し確認スクリプトのリポジトリ化、終端タスクの絞り込みの3件です。Codex ごとに別の git worktree を用意し、`codex exec -s workspace-write` で起動しました。Opus は Monitor ツールで `watch` を常駐させ、変更は Opus がレビューしてから取り込みました。
+2026-12-07 に、Opus 1 対 Codex 3 で本ソフト自身の改善を委譲しました。作業は README の作成、通し確認スクリプトのリポジトリ化、終端タスクの絞り込みの3件です。Codex ごとに別の git worktree を用意し、`codex exec -s workspace-write` で起動しました。Opus は Monitor ツールで `watch` を常駐させ、変更は Opus がレビューしてから取り込みました。指示文、ブローカーのログ、各 Codex の最終回答は `spike/stage4/` にあります。
 
 10.3節の流れは、手順どおりに機能しました。
 
