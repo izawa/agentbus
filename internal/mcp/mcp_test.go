@@ -345,12 +345,14 @@ func TestCompleteWithFiles(t *testing.T) {
 
 func TestStartFailures(t *testing.T) {
 	e := start(t)
+	mustDo(t, e.opus, protocol.Request{Op: protocol.OpTaskClose, TaskID: "T1", State: protocol.StateFailed})
 	mustDo(t, e.opus, protocol.Request{Op: protocol.OpTaskStart, TaskID: "T2", ContextID: "C1", Assignee: "codex-2",
 		Parts: []protocol.Part{{Text: "x"}}})
 	cases := map[string]Config{
-		"unknown task":      {Socket: e.socket, Name: "codex-1", TaskID: "NOPE"},
-		"is assigned to":    {Socket: e.socket, Name: "codex-1", TaskID: "T2"},
-		"connect to broker": {Socket: filepath.Join(filepath.Dir(e.socket), "none.sock"), Name: "codex-1", TaskID: "T1"},
+		"task T1 is already failed": {Socket: e.socket, Name: "codex-1", TaskID: "T1"},
+		"unknown task":              {Socket: e.socket, Name: "codex-1", TaskID: "NOPE"},
+		"is assigned to":            {Socket: e.socket, Name: "codex-1", TaskID: "T2"},
+		"connect to broker":         {Socket: filepath.Join(filepath.Dir(e.socket), "none.sock"), Name: "codex-1", TaskID: "T1"},
 	}
 	for want, cfg := range cases {
 		waitDisconnected(t, e, "codex-1")

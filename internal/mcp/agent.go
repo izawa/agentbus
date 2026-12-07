@@ -70,7 +70,7 @@ func connect(cfg Config) (*agent, error) {
 }
 
 func (a *agent) start() error {
-	resp, err := a.c.Do(protocol.Request{Op: protocol.OpTasks})
+	resp, err := a.c.Do(protocol.Request{Op: protocol.OpTasks, TaskID: a.cfg.TaskID})
 	if err != nil {
 		return err
 	}

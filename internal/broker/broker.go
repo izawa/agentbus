@@ -288,7 +288,7 @@ func (b *Broker) dispatch(s *session, req *protocol.Request, reqs <-chan readRes
 	case protocol.OpTaskClose:
 		return b.taskClose(s, req), true
 	case protocol.OpTasks:
-		return b.listTasks(), true
+		return b.listTasks(req), true
 	case protocol.OpList:
 		return b.listParticipants(), true
 	default:

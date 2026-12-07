@@ -9,7 +9,8 @@
 //	agentbus task start  --as NAME --assignee NAME [--task ID] [--context ID] [TEXT...]
 //	agentbus task cancel --as NAME --task ID [TEXT...]
 //	agentbus task close  --as NAME --task ID --state failed|canceled [TEXT...]
-//	agentbus tasks | list
+//	agentbus tasks [--active]
+//	agentbus list
 //	agentbus mcp --name NAME --task ID [--socket PATH]   stdio の MCP サーバ（担当者用）
 //
 // send、reply、task start は、TEXT がなければ標準入力を読む。
@@ -224,11 +225,15 @@ func runQuery(name, op string, args []string) error {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	socket := socketFlag(fs)
 	as := fs.String("as", "agentbus-cli", "接続に使う名前")
+	req := protocol.Request{Op: op}
+	if op == protocol.OpTasks {
+		fs.BoolVar(&req.ActiveOnly, "active", false, "終端以外のタスクだけを表示する")
+	}
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	return request(*socket, *as, protocol.Request{Op: op})
+	return request(*socket, *as, req)
 }
 
 // textParts は位置引数を本文にする。位置引数がなく stdin が true なら、標準入力を読む。

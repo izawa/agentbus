@@ -1,7 +1,10 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,9 +68,81 @@ func expectRejected(t *testing.T, e env, c *client.Client, req protocol.Request,
 func snapshot(e env) string {
 	var sb strings.Builder
 	e.b.do(func() {
-		fmt.Fprintf(&sb, "%+v %+v", e.b.taskInfos(), e.b.participants())
+		fmt.Fprintf(&sb, "%+v %+v", e.b.taskInfos("", false), e.b.participants())
 	})
 	return sb.String()
+}
+
+func TestTaskFilters(t *testing.T) {
+	b := &Broker{tasks: map[string]*task{}}
+	for _, state := range []string{
+		protocol.StateSubmitted, protocol.StateWorking, protocol.StateInputRequired,
+		protocol.StateCompleted, protocol.StateFailed, protocol.StateCanceled,
+	} {
+		b.tasks[state] = &task{id: state, state: state}
+	}
+	for _, tc := range []struct {
+		id     string
+		active bool
+		want   []string
+	}{
+		{"", false, []string{"canceled", "completed", "failed", "input-required", "submitted", "working"}},
+		{"", true, []string{"input-required", "submitted", "working"}},
+		{"failed", false, []string{"failed"}},
+		{"failed", true, nil},
+		{"working", true, []string{"working"}},
+		{"unknown", false, nil},
+	} {
+		var got []string
+		for _, info := range b.taskInfos(tc.id, tc.active) {
+			got = append(got, info.TaskID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("taskId=%q activeOnly=%t: got %v, want %v", tc.id, tc.active, got, tc.want)
+		}
+	}
+}
+
+func TestTasksWithLargeHistory(t *testing.T) {
+	b, err := New(Config{LogDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	b.do(func() {
+		for i := 0; i < 12000; i++ {
+			id := fmt.Sprintf("history-%d", i)
+			b.tasks[id] = &task{id: id, contextID: "C1", requester: "opus", assignee: "codex-1", state: protocol.StateCompleted}
+		}
+		b.tasks["current"] = &task{id: "current", state: protocol.StateWorking}
+	})
+	query := func(req protocol.Request) protocol.Response {
+		t.Helper()
+		req.Op = protocol.OpTasks
+		resp, ok := b.dispatch(&session{name: "opus"}, &req, nil)
+		if !ok || !resp.OK {
+			t.Fatalf("tasks: %s", resp.Error)
+		}
+		return resp
+	}
+	if err := protocol.WriteFrame(io.Discard, query(protocol.Request{}), protocol.MaxBrokerFrame); !errors.Is(err, protocol.ErrFrameTooLarge) {
+		t.Fatalf("full history: got %v, want ErrFrameTooLarge", err)
+	}
+	for _, tc := range []struct {
+		req  protocol.Request
+		want string
+	}{
+		{protocol.Request{ActiveOnly: true}, "current"},
+		{protocol.Request{TaskID: "history-0"}, "history-0"},
+	} {
+		resp := query(tc.req)
+		if len(resp.Tasks) != 1 || resp.Tasks[0].TaskID != tc.want {
+			t.Fatalf("tasks: got %d results, want only %s", len(resp.Tasks), tc.want)
+		}
+		if err := protocol.WriteFrame(io.Discard, resp, protocol.MaxBrokerFrame); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestTaskLifecycle(t *testing.T) {

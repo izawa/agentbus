@@ -87,7 +87,7 @@ type Request struct {
 	// send、task.*
 	To         Recipients `json:"to,omitempty"`
 	Parts      []Part     `json:"parts,omitempty"`
-	TaskID     string     `json:"taskId,omitempty"`
+	TaskID     string     `json:"taskId,omitempty"` // tasks では照会するタスクの指定に使う
 	ContextID  string     `json:"contextId,omitempty"`
 	State      string     `json:"state,omitempty"`
 	ReplyTo    string     `json:"replyTo,omitempty"`
@@ -96,6 +96,9 @@ type Request struct {
 
 	// task.start
 	Assignee string `json:"assignee,omitempty"`
+
+	// tasks
+	ActiveOnly bool `json:"activeOnly,omitempty"`
 
 	// recv
 	Max    int `json:"max,omitempty"`

@@ -359,18 +359,31 @@ func (b *Broker) contextSend(s *session, req *protocol.Request) protocol.Respons
 	return protocol.Response{OK: true, MessageID: msg.MessageID, TS: msg.TS, Results: results}
 }
 
-func (b *Broker) listTasks() protocol.Response {
-	return b.run(func() protocol.Response { return protocol.Response{OK: true, Tasks: b.taskInfos()} })
+func (b *Broker) listTasks(req *protocol.Request) protocol.Response {
+	return b.run(func() protocol.Response {
+		return protocol.Response{OK: true, Tasks: b.taskInfos(req.TaskID, req.ActiveOnly)}
+	})
 }
 
 func (b *Broker) listParticipants() protocol.Response {
 	return b.run(func() protocol.Response { return protocol.Response{OK: true, Participants: b.participants()} })
 }
 
-// taskInfos は状態表を taskId 順に返す。中核ループで実行する。
-func (b *Broker) taskInfos() []protocol.TaskInfo {
-	infos := make([]protocol.TaskInfo, 0, len(b.tasks))
+// taskInfos は条件に合うタスクを taskId 順に返す。taskID を指定するとその1件だけを、activeOnly なら終端以外だけを返す。
+// 中核ループで実行する。
+func (b *Broker) taskInfos(taskID string, activeOnly bool) []protocol.TaskInfo {
+	if taskID != "" {
+		t := b.tasks[taskID]
+		if t == nil || (activeOnly && protocol.IsTerminal(t.state)) {
+			return nil
+		}
+		return []protocol.TaskInfo{t.info()}
+	}
+	var infos []protocol.TaskInfo
 	for _, t := range b.tasks {
+		if activeOnly && protocol.IsTerminal(t.state) {
+			continue
+		}
 		infos = append(infos, t.info())
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].TaskID < infos[j].TaskID })
