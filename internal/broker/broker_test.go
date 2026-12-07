@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"agentbus/internal/client"
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/client"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 type env struct {

@@ -1,4 +1,4 @@
-module agentbus
+module github.com/izawa/agentbus
 
 go 1.27.3
 

@@ -1,31 +1,31 @@
 ---
 name: agentbus
-description: agentbus を使って Codex（codex exec）に作業を委譲し、作業中の質問に答えたり、方針修正を送ったり、複数の Codex に共通の指示を一斉に送ったりする。途中で判断を仰がれそうな委譲、作業中に方針を変える可能性がある委譲、Codex 2体以上への同時の委譲（Opus 1 対 Codex N）、または利用者が agentbus を名指ししたときに使う。結果を一度受け取れば済む調査、レビュー、単発の実装は codex スキルを使う。Use for interactive or parallel delegation to Codex via agentbus.
+description: agentbus を使って Codex（codex exec）に作業を委譲し、作業中の質問に答えたり、方針修正を送ったり、複数の Codex に共通の指示を一斉に送ったりする。途中で判断を仰がれそうな委譲、作業中に方針を変える可能性がある委譲、Codex 2体以上への同時の委譲（Opus 1 対 Codex N）、または利用者が agentbus を名指ししたときに使う。結果を一度受け取れば済む調査、レビュー、単発の実装には使わず、codex exec を直接使う。Use for interactive or parallel delegation to Codex via agentbus.
 ---
 
 # agentbus による Codex への委譲
 
-agentbus は、Opus と Codex のあいだで質問、回答、進捗報告、方針修正を中継するブローカーです。Codex は MCP ツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Opus は CLI でブローカーとやり取りします。設計の詳細はリポジトリの `docs/design.md` にあります。
+agentbus は、Opus と Codex のあいだで質問、回答、進捗報告、方針修正を中継するブローカーです。Codex は MCP ツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Opus は CLI でブローカーとやり取りします。設計の詳細は [docs/design.md](https://github.com/izawa/agentbus/blob/main/docs/design.md) にあります。
 
 ## 前提
 
-- agentbus の実行ファイルは `~/go/bin/agentbus` です。PATH にはないので、絶対パスで呼びます。ない場合は、agentbus のリポジトリ（`~/Dropbox/git/agentbus`）で `go install ./cmd/agentbus` を実行します。GOBIN または GOPATH を変更していると別の場所に置かれるので、その場合は以下の `~/go/bin/agentbus` を読み替え、`run-codex.sh` には環境変数 `AGENTBUS_BIN` で同じパスを渡します。
-- codex は `~/.local/bin/codex` です。
-- `run-codex.sh` は zsh と python3 を使います。
-- このスキルのディレクトリ（`~/.claude/skills/agentbus`）に、起動スクリプト `run-codex.sh` と、Codex 全員に渡す共通の指示 `prompt.md` があります。
+- agentbus の実行ファイル（`go install github.com/izawa/agentbus/cmd/agentbus@latest` で入ります）、認証済みの Codex CLI、bash、python3 が要ります。
+- このスキルのディレクトリ（`${CLAUDE_SKILL_DIR}`。スキルを読み込んだときに示される Base directory と同じ場所です）に、起動スクリプト `run-codex.sh` と、Codex 全員に渡す共通の指示 `prompt.md` があります。
 
 最初に、次のコマンドで実行ファイルと依存コマンドがそろっていることを確かめます。
 
 ```bash
-test -x ~/go/bin/agentbus && test -x ~/.local/bin/codex && test -x ~/.claude/skills/agentbus/run-codex.sh && command -v zsh && command -v python3
+"${CLAUDE_SKILL_DIR}/run-codex.sh" --check
 ```
+
+成功すると、agentbus と codex の絶対パスが1行ずつ出力されます。起動スクリプトは、環境変数 `AGENTBUS_BIN` と `CODEX_BIN`、PATH、既定のインストール先（agentbus は Go のインストール先、codex は `~/.local/bin`）の順に探します。見つからない場合は、何が足りないかを表示して終了コード2で終わるので、利用者に導入を頼みます。出力された agentbus の絶対パスを、以下の `AB` に使います。
 
 ## コマンドの書き方
 
-Bash ツールのシェル変数は、呼び出しをまたいで残りません。以下の例は、各呼び出しの先頭で次の2つを設定し直す前提で書いています。`RUN` には、手順1で表示された絶対パスをそのまま書きます。
+Bash ツールのシェル変数は、呼び出しをまたいで残りません。以下の例は、各呼び出しの先頭で次の2つを設定し直す前提で書いています。`AB` には前提の確認で出力された agentbus の絶対パスを、`RUN` には手順1で表示された絶対パスを、そのまま書きます。`AB` のパスは空白を含むことがあるので、二重引用符で囲みます。
 
 ```bash
-AB=~/go/bin/agentbus; RUN=/tmp/agentbus.XXXXXX
+AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
 ```
 
 例の中の `<taskId>` のような山括弧は、実際の値に置き換えます。
@@ -43,7 +43,7 @@ RUN=$(mktemp -d /tmp/agentbus.XXXXXX) && chmod 700 "$RUN" && echo "$RUN"
 何も表示されずに失敗した場合は、先へ進みません。ブローカーは Bash ツールの `run_in_background: true` で起動し、ターンをまたいで動かし続けます。
 
 ```bash
-RUN=/tmp/agentbus.XXXXXX; exec ~/go/bin/agentbus daemon --socket "$RUN/bus.sock" --log-dir "$RUN/logs"
+AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; exec "$AB" daemon --socket "$RUN/bus.sock" --log-dir "$RUN/logs"
 ```
 
 ブローカーは1秒もかからずに起動します。続けて `"$AB" list --socket "$RUN/bus.sock"` を実行し、JSON が返ることを確かめます。失敗した場合は、ブローカーのバックグラウンドタスクの出力を読み、終了していれば原因を直して起動し直します。`$RUN` の絶対パスと、ブローカーのバックグラウンドタスクの ID を控えておきます。ブローカーを再起動すると、未読とタスク状態は失われます。
@@ -53,7 +53,7 @@ RUN=/tmp/agentbus.XXXXXX; exec ~/go/bin/agentbus daemon --socket "$RUN/bus.sock"
 Codex を起動する前に、Monitor ツールで次のコマンドを起動します。`timeout_ms` は上限の 1800000 にします。
 
 ```bash
-set -o pipefail; RUN=/tmp/agentbus.XXXXXX; ~/go/bin/agentbus watch --socket "$RUN/bus.sock" --as opus 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
+set -o pipefail; AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; "$AB" watch --socket "$RUN/bus.sock" --as opus 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
 ```
 
 起動したら `"$AB" list --socket "$RUN/bus.sock"` を実行し、`opus` の `connected` が `true` であることを確かめます。
@@ -70,7 +70,7 @@ Monitor が止まったら、次のように対処します。
 担当者ごとに `task start` を実行します。最初の応答の `contextId` を、2件目以降の `--context` に渡します。担当者名は `codex-1`、`codex-2` のように分けます。本文の引数を省くと標準入力を読むので、必ず渡します。
 
 ```bash
-AB=~/go/bin/agentbus; RUN=/tmp/agentbus.XXXXXX
+AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
 "$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-1 "（依頼の要約）"
 "$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-2 --context <contextId> "（依頼の要約）"
 ```
@@ -96,14 +96,14 @@ Codex は Bash ツールの `run_in_background: true` で、担当者ごとに�
 ファイルを変更しない作業（sandbox は `read-only`）の例です。
 
 ```bash
-RUN=/tmp/agentbus.XXXXXX; ~/.claude/skills/agentbus/run-codex.sh --socket "$RUN/bus.sock" --name codex-1 \
+RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.sock" --name codex-1 \
   --task <taskId> --cwd "<対象のチェックアウト>" --prompt "$RUN/task-codex-1.md" --out-dir "$RUN/out"
 ```
 
 worktree でファイルを変更させる作業の例です。
 
 ```bash
-RUN=/tmp/agentbus.XXXXXX; ~/.claude/skills/agentbus/run-codex.sh --socket "$RUN/bus.sock" --name codex-1 \
+RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.sock" --name codex-1 \
   --task <taskId> --cwd "$RUN/wt-codex-1" --prompt "$RUN/task-codex-1.md" --out-dir "$RUN/out" \
   --sandbox workspace-write
 ```

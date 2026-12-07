@@ -1,0 +1,14 @@
+{
+  "name": "agentbus",
+  "owner": {
+    "name": "Yukimitsu IZAWA",
+    "email": "izawa@izawa.org"
+  },
+  "plugins": [
+    {
+      "name": "agentbus",
+      "source": "./",
+      "description": "Delegate work from Claude Code to Codex through the agentbus broker."
+    }
+  ]
+}

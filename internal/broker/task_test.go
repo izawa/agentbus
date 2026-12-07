@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"agentbus/internal/client"
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/client"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 func mustDo(t *testing.T, c *client.Client, req protocol.Request) protocol.Response {

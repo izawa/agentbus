@@ -6,7 +6,7 @@ import (
 	"net"
 	"time"
 
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 // ioTimeout は要求1件の読み書きの期限に、recv の待機時間とは別に足す余裕。

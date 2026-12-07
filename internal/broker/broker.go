@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"agentbus/internal/peercred"
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/peercred"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 const (

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 // 応答が返らずに期限が切れたら接続を閉じ、以後の要求も失敗させる。

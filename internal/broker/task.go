@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 // askTimeoutRetry は期限切れ通知をログに書けなかったときに再試行するまでの間隔。

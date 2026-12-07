@@ -28,10 +28,10 @@ import (
 	"syscall"
 	"time"
 
-	"agentbus/internal/broker"
-	"agentbus/internal/client"
-	"agentbus/internal/mcp"
-	"agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/broker"
+	"github.com/izawa/agentbus/internal/client"
+	"github.com/izawa/agentbus/internal/mcp"
+	"github.com/izawa/agentbus/internal/protocol"
 )
 
 const watchWaitMs = 30_000
