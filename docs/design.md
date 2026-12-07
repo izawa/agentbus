@@ -94,7 +94,7 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
 ```
 
 - **受信用接続**（`"receive":true`）は、その名前のメールボックスから配送を受けます。1つの名前に受信用接続は同時に1本までとし、2本目はエラーにします。受信用接続がある名前を「接続中」とみなします。
-- **送信専用接続**（`"receive":false`）は、送信と照会だけを行います。同じ名前で何本でも同時に開けます。Opus の `watch` が受信用接続を保ったまま、別の Bash プロセスから `send` で返信できるのは、この区別があるためです。
+- **送信専用接続**（`"receive":false`）は、送信と照会だけを行います。同じ名前で何本でも同時に開けます。Opus の `watch` が受信用接続を保ったまま、別の Bash プロセスから `send` や `reply` を送れるのは、この区別があるためです。
 
 `description` と `list` は、A2A の Agent Card の簡略版です。能力の機械的な記述や署名は持ちません。`description` の上限は 1 KiB とし、`list` の応答がフレームの上限に収まりやすくします。それでも応答が上限を超えた場合、ブローカーは接続を閉じずにエラーを返します。
 
@@ -355,7 +355,11 @@ agentbus tasks [--active]
 agentbus list
 ```
 
-`task start` で `--task` と `--context` を省くと、CLI が ULID を採番し、応答の `taskId` と `contextId` に出力します。Opus はこの値を `codex exec` の起動引数に渡します。担当者として状態を変える送信（`working`、`input-required` など）は、段階3の `agentbus mcp` が行うため、CLI には設けません。
+ブローカーが要求を拒否した場合は `"ok":false` とエラー文を含む JSON を出し、終了コード1で終わります。CLI 自身が引数の誤りを検出した場合と、ブローカーに接続できない場合（接続時の `hello` が拒否された場合を含む）は、標準出力には何も出さず、標準エラーにエラーを出して0以外の終了コードで終わります。スクリプトから呼ぶ場合は、終了コードも確かめます。
+
+`send`、`reply`、`task start` は、必須の引数を指定して本文だけを省くと、標準入力を EOF まで（768 KiB まで）読み、末尾の改行を1つ除いて本文にします。パイプで長い本文を渡せる一方、端末から実行すると入力待ちになります。`task cancel` と `task close` の理由は省略でき、省いても標準入力は読みません。
+
+`task start` で `--task` と `--context` を省くと、CLI が ULID を採番し、応答の `taskId` と `contextId` に出力します。Opus は `taskId` を、`codex exec` の起動引数の中で `agentbus mcp` の `--task` に渡します（10.1節）。`agentbus mcp` は `--context` を受け付けません。`contextId` は、同じ委譲の2件目以降の `task start` と、`@context` 宛ての `send` に使います。担当者として状態を変える送信（`working`、`input-required` など）は、段階3の `agentbus mcp` が行うため、CLI には設けません。
 
 ### 10.3 1対3の流れ
 
