@@ -10,6 +10,7 @@
 //	agentbus task cancel --as NAME --task ID [TEXT...]
 //	agentbus task close  --as NAME --task ID --state failed|canceled [TEXT...]
 //	agentbus tasks | list
+//	agentbus mcp --name NAME --task ID [--socket PATH]   stdio の MCP サーバ（担当者用）
 //
 // send、reply、task start は、TEXT がなければ標準入力を読む。
 package main
@@ -28,6 +29,7 @@ import (
 
 	"agentbus/internal/broker"
 	"agentbus/internal/client"
+	"agentbus/internal/mcp"
 	"agentbus/internal/protocol"
 )
 
@@ -53,6 +55,8 @@ func main() {
 		err = runQuery("tasks", protocol.OpTasks, os.Args[2:])
 	case "list":
 		err = runQuery("list", protocol.OpList, os.Args[2:])
+	case "mcp":
+		err = runMCP(os.Args[2:])
 	default:
 		usage()
 	}
@@ -63,7 +67,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|reply|watch|task start|task cancel|task close|tasks|list [flags]")
+	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|reply|watch|task start|task cancel|task close|tasks|list|mcp [flags]")
 	os.Exit(2)
 }
 
@@ -200,6 +204,19 @@ func runTask(args []string) error {
 		usage()
 		return nil
 	}
+}
+
+// runMCP は stdio の MCP サーバとして動く。標準出力は JSON-RPC 専用なので、ほかの出力は標準エラーに出す。
+func runMCP(args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	socket := socketFlag(fs)
+	name := fs.String("name", "", "担当者名（必須）")
+	taskID := fs.String("task", "", "担当するタスクの ID（必須）")
+	fs.Parse(args)
+	if *name == "" || *taskID == "" || fs.NArg() > 0 {
+		return errors.New("--name and --task are required, and no other arguments are allowed")
+	}
+	return mcp.Run(os.Stdin, os.Stdout, mcp.Config{Socket: *socket, Name: *name, TaskID: *taskID})
 }
 
 // runQuery は tasks と list を処理する。照会だけなので、名前は既定値で構わない。
