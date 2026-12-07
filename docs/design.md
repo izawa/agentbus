@@ -5,13 +5,13 @@
 
 ## 1. 目的
 
-Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき、現状の手順は「最初にプロンプトを渡し、終わるまで待つ」だけです。この方式では、Codex が途中で判断に迷っても Opus に確認できず、Opus も途中で方針を修正できません。
+Claude Code が `codex exec` で Codex に作業を委譲するとき、現状の手順は「最初にプロンプトを渡し、終わるまで待つ」だけです。この方式では、Codex が途中で判断に迷っても Claude Code に確認できず、Claude Code も途中で方針を修正できません。
 
 本ソフトは、作業中のエージェント同士が質問、回答、進捗報告、方針修正を送り合える通信路を提供します。要件は次の3点です。
 
 - 同じマシン上のエージェント同士が Unix domain socket で通信できること。
 - 通信内容を日時つきでログファイルに記録すること。
-- 1対1だけでなく、Opus 1 対 Codex 3 のような1対多の通信もできること。
+- 1対1だけでなく、Claude Code 1 対 Codex 3 のような1対多の通信もできること。
 
 ## 2. 基本方針
 
@@ -42,7 +42,7 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
 
 ```
                          ┌──────────────────────────────┐
-  Opus (Claude Code)     │ agentbus daemon（ブローカー） │
+  Claude Code            │ agentbus daemon（ブローカー） │
    ├ Bash: agentbus send ─┤  ・名前ごとのメールボックス   │
    └ Monitor:            │  ・タスク状態表              │
      agentbus watch ◀────┤  ・ログ書き込み（JSON Lines） │──▶ logs/2026-12-07.jsonl
@@ -59,7 +59,7 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
 |---|---|
 | `agentbus daemon` | ブローカー本体を起動します。 |
 | `agentbus send` / `reply` | メッセージを送ります。送信専用の短命な接続を使います。 |
-| `agentbus watch` | 受信用の接続を保ち、届いたメッセージを1行ずつ出力します。Opus は Monitor ツールから使います。 |
+| `agentbus watch` | 受信用の接続を保ち、届いたメッセージを1行ずつ出力します。Claude Code は Monitor ツールから使います。 |
 | `agentbus task start` / `cancel` / `close` | タスクの開始、取り消しの要求、終了の確定を行います。 |
 | `agentbus tasks` | タスクを一覧します。`--active` を指定すると、終端以外のタスクだけを表示します。 |
 | `agentbus list` | 参加者を一覧します。 |
@@ -90,11 +90,11 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
 接続には、受信用と送信専用の2種類があります。種類は `hello` で申告します。
 
 ```json
-{"op":"hello","v":1,"name":"opus","receive":true,"description":"委譲元"}
+{"op":"hello","v":1,"name":"claude","receive":true,"description":"委譲元"}
 ```
 
 - **受信用接続**（`"receive":true`）は、その名前のメールボックスから配送を受けます。1つの名前に受信用接続は同時に1本までとし、2本目はエラーにします。受信用接続がある名前を「接続中」とみなします。
-- **送信専用接続**（`"receive":false`）は、送信と照会だけを行います。同じ名前で何本でも同時に開けます。Opus の `watch` が受信用接続を保ったまま、別の Bash プロセスから `send` や `reply` を送れるのは、この区別があるためです。
+- **送信専用接続**（`"receive":false`）は、送信と照会だけを行います。同じ名前で何本でも同時に開けます。Claude Code の `watch` が受信用接続を保ったまま、別の Bash プロセスから `send` や `reply` を送れるのは、この区別があるためです。
 
 `description` と `list` は、A2A の Agent Card の簡略版です。能力の機械的な記述や署名は持ちません。`description` の上限は 1 KiB とし、`list` の応答がフレームの上限に収まりやすくします。それでも応答が上限を超えた場合、ブローカーは接続を閉じずにエラーを返します。
 
@@ -126,7 +126,7 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
   "messageId": "01JEX8Q2...",
   "ts": "2026-12-07T14:03:21.512+09:00",
   "from": "codex-1",
-  "to": ["opus"],
+  "to": ["claude"],
   "contextId": "01JEX7A0...",
   "taskId": "01JEX7B3...",
   "state": "input-required",
@@ -141,7 +141,7 @@ Claude Code（Opus）が `codex exec` で Codex に作業を委譲するとき�
 | `from` | 独自 | 送信者名です。接続の `hello` で申告した名前をブローカーが付けます。申告の正しさは検証しません（9章）。ブローカー自身が送るメッセージ（質問の期限切れ通知）では `@broker` です。参加者名の規則では名乗れない名前なので、参加者と区別できます。 |
 | `pid` | 独自 | 送信した接続の相手プロセスの PID です。同じ名前の送信者が複数いても、発言元を追跡できます。取得できない場合は -1 です。`@broker` のメッセージではブローカー自身の PID です。 |
 | `to` | 独自 | 宛先です（7章）。タスクに属するメッセージでは、ブローカーが自動で決めます。ブローカーは、実際に受け付けた宛先だけを残します。 |
-| `contextId` | A2A | 関連する複数のタスクを束ねる ID です。Opus 1 対 Codex 3 の委譲全体に1つ付けます。 |
+| `contextId` | A2A | 関連する複数のタスクを束ねる ID です。Claude Code 1 対 Codex 3 の委譲全体に1つ付けます。 |
 | `taskId` | A2A | 委譲作業1件の ID です。 |
 | `replyTo` | 独自 | 回答の対象となる質問の `messageId` です（6.3節）。 |
 | `control` | 独自 | ブローカーが付ける制御種別です。取り消し要求を表す `cancel`（6.4節）と、質問の期限切れを表す `ask-timeout`（6.3節）の2つです。 |
@@ -216,7 +216,7 @@ A2A の残る3つは使いません。`auth-required` は認証を持たない�
 
 メールボックスの各要素は、配送先にとっての `taskId` を持ちます。`@context` 宛ての一斉送信でも、展開した宛先ごとにその担当者のタスクの `taskId` を記録します。タスクが終端状態になったら、ブローカーはそのタスクに属する未読メッセージを担当者のメールボックスから捨て、そのことをログに記録します。これにより、次の委譲で同じ名前（`codex-1` など）を使い回しても、古い指示が新しい担当者に届きません。ただし、名前を指定した送信（7章）は `taskId` を持たないため、破棄の対象になりません。依頼者のメールボックスも破棄の対象外です。完了通知などを依頼者が後から読めるようにするためです。
 
-A2A ではタスク ID を担当側（サーバ）が発行します。本ソフトでは依頼者（Opus）が発行します。`codex exec` を起動する前に ID を決めておけば、起動引数で渡せて手順が単純になるためです。
+A2A ではタスク ID を担当側（サーバ）が発行します。本ソフトでは依頼者（Claude Code）が発行します。`codex exec` を起動する前に ID を決めておけば、起動引数で渡せて手順が単純になるためです。
 
 ### 6.5 成果物
 
@@ -240,7 +240,7 @@ A2A ではタスク ID を担当側（サーバ）が発行します。本ソフ
 - **名前のリスト**: `"to":["codex-1","codex-3"]`。1対1は要素1つのリストで表します。宛先は64件までです。宛先別の結果を返す応答が、フレームの上限に収まるようにするためです。
 - **委譲全体への一斉送信**: `"to":"@context"` と `contextId` を指定します。その `contextId` に属する、終端でないタスクの担当者全員に配送します。展開後の宛先にも64件の上限を適用します。`"@context"` は文字列として書き、配列の要素には書けません。
 
-Opus 1 対 Codex 3 の方針変更は、3つ目の方法で1回送れば済みます。宛先がタスク状態表から決まるため、別の委譲の担当者には届きません。登録済みのタスクの担当者には、MCP サーバの接続前でも届きます。
+Claude Code 1 対 Codex 3 の方針変更は、3つ目の方法で1回送れば済みます。宛先がタスク状態表から決まるため、別の委譲の担当者には届きません。登録済みのタスクの担当者には、MCP サーバの接続前でも届きます。
 
 一般的なトピック購読や全員宛ての配送は持ちません。この用途では宛先がタスク状態表から分かるため、購読の管理を足す理由がないためです。
 
@@ -289,7 +289,7 @@ Opus 1 対 Codex 3 の方針変更は、3つ目の方法で1回送れば済み�
 
 - 接続を受けたら、Linux では `SO_PEERCRED`、macOS では `getpeereid()` で接続元の UID を取得します。ブローカーと同じ UID でなければ切断します。A2A の認証・認可の仕組みは、この確認で置き換えます。
 - 接続元の PID も取得できる場合はログに記録し、どのプロセスが発言したかを追跡できるようにします。
-- 信頼の単位は UID です。同じ UID のプロセスは、送信専用接続でどの名前でも名乗れます。たとえば `opus` の `watch` が接続中でも、別のプロセスが `opus` として回答や `task.close` を送れます。本ソフトは同じユーザーが動かすエージェント間の協調を目的とするため、名前の詐称は防ぎません。
+- 信頼の単位は UID です。同じ UID のプロセスは、送信専用接続でどの名前でも名乗れます。たとえば `claude` の `watch` が接続中でも、別のプロセスが `claude` として回答や `task.close` を送れます。本ソフトは同じユーザーが動かすエージェント間の協調を目的とするため、名前の詐称は防ぎません。
 
 ## 10. エージェントからの使い方
 
@@ -333,24 +333,24 @@ Codex 側で期限が切れても、MCP サーバへの要求は自動では取�
 
 依頼者からの方針修正は、Codex が次にツールを呼ぶまで届きません。そこで Codex への初期プロンプトに「作業の区切りごとに `inbox` を確認すること」と書きます。`ask` と `report` の応答にも未読件数を添え、Codex に `inbox` の確認を促します。
 
-### 10.2 Opus 側（CLI と Monitor）
+### 10.2 Claude Code 側（CLI と Monitor）
 
-Opus は Monitor ツールで `agentbus watch --as opus` を常駐させます。`watch` は受信用接続を保ち、届いたメッセージを1行ずつ標準出力に出すため、Codex から質問が届くたびに Opus の会話に通知が入ります。返信は Bash ツールから、送信専用接続で送ります。
+Claude Code は Monitor ツールで `agentbus watch --as claude` を常駐させます。`watch` は受信用接続を保ち、届いたメッセージを1行ずつ標準出力に出すため、Codex から質問が届くたびに Claude Code の会話に通知が入ります。返信は Bash ツールから、送信専用接続で送ります。
 
 ```bash
-agentbus reply --as opus --task 01JEX7B3... --to-message 01JEX8Q2... "モックを使ってください"
+agentbus reply --as claude --task 01JEX7B3... --to-message 01JEX8Q2... "モックを使ってください"
 ```
 
-`reply` は、`--to-message` の値を `replyTo` に、`--task` の値を `taskId` に設定して送ります。どちらの値も `watch` が出力した質問の行に含まれています。`reply` は短命なプロセスなので、質問 ID からタスク ID を逆引きする API を設けるより、Opus に両方を渡させるほうが単純です。
+`reply` は、`--to-message` の値を `replyTo` に、`--task` の値を `taskId` に設定して送ります。どちらの値も `watch` が出力した質問の行に含まれています。`reply` は短命なプロセスなので、質問 ID からタスク ID を逆引きする API を設けるより、Claude Code に両方を渡させるほうが単純です。
 
 ほかの操作も、送信専用接続の短命なプロセスとして提供します。各コマンドは応答を1行の JSON で標準出力に出します。
 
 ```bash
-agentbus task start --as opus --assignee codex-1 [--task ID] [--context ID] "（依頼内容）"
-agentbus send --as opus --task 01JEX7B3... "（方針修正）"                # タスクの相手側に送る
-agentbus send --as opus --to @context --context 01JEX7A0... "（全員への方針変更）"
-agentbus task cancel --as opus --task 01JEX7B3... ["（理由）"]
-agentbus task close --as opus --task 01JEX7B3... --state failed ["（理由）"]
+agentbus task start --as claude --assignee codex-1 [--task ID] [--context ID] "（依頼内容）"
+agentbus send --as claude --task 01JEX7B3... "（方針修正）"                # タスクの相手側に送る
+agentbus send --as claude --to @context --context 01JEX7A0... "（全員への方針変更）"
+agentbus task cancel --as claude --task 01JEX7B3... ["（理由）"]
+agentbus task close --as claude --task 01JEX7B3... --state failed ["（理由）"]
 agentbus tasks [--active]
 agentbus list
 ```
@@ -359,18 +359,18 @@ agentbus list
 
 `send`、`reply`、`task start` は、必須の引数を指定して本文だけを省くと、標準入力を EOF まで（768 KiB まで）読み、末尾の改行を1つ除いて本文にします。パイプで長い本文を渡せる一方、端末から実行すると入力待ちになります。`task cancel` と `task close` の理由は省略でき、省いても標準入力は読みません。
 
-`task start` で `--task` と `--context` を省くと、CLI が ULID を採番し、応答の `taskId` と `contextId` に出力します。Opus は `taskId` を、`codex exec` の起動引数の中で `agentbus mcp` の `--task` に渡します（10.1節）。`agentbus mcp` は `--context` を受け付けません。`contextId` は、同じ委譲の2件目以降の `task start` と、`@context` 宛ての `send` に使います。担当者として状態を変える送信（`working`、`input-required` など）は、段階3の `agentbus mcp` が行うため、CLI には設けません。
+`task start` で `--task` と `--context` を省くと、CLI が ULID を採番し、応答の `taskId` と `contextId` に出力します。Claude Code は `taskId` を、`codex exec` の起動引数の中で `agentbus mcp` の `--task` に渡します（10.1節）。`agentbus mcp` は `--context` を受け付けません。`contextId` は、同じ委譲の2件目以降の `task start` と、`@context` 宛ての `send` に使います。担当者として状態を変える送信（`working`、`input-required` など）は、段階3の `agentbus mcp` が行うため、CLI には設けません。
 
 ### 10.3 1対3の流れ
 
-1. Opus が `agentbus daemon` でブローカーを起動します（起動済みなら再利用します）。
-2. Opus が `agentbus watch --as opus` を Monitor で起動します。
-3. Opus が委譲全体の `contextId` を決め、`agentbus task start` で3件のタスクを登録します。
-4. Opus が `codex exec` を3つ、バックグラウンドで起動します。10.1節の引数で、それぞれに名前とタスクを渡します。
-5. 各 Codex は作業中に `ask` と `report` を送ります。Opus は通知を受けて `reply` で返信し、`agentbus tasks` で全体の状況を確認します。
-6. 全員に関わる方針変更は、Opus が `@context` 宛てに一斉に送ります。
+1. Claude Code が `agentbus daemon` でブローカーを起動します（起動済みなら再利用します）。
+2. Claude Code が `agentbus watch --as claude` を Monitor で起動します。
+3. Claude Code が委譲全体の `contextId` を決め、`agentbus task start` で3件のタスクを登録します。
+4. Claude Code が `codex exec` を3つ、バックグラウンドで起動します。10.1節の引数で、それぞれに名前とタスクを渡します。
+5. 各 Codex は作業中に `ask` と `report` を送ります。Claude Code は通知を受けて `reply` で返信し、`agentbus tasks` で全体の状況を確認します。
+6. 全員に関わる方針変更は、Claude Code が `@context` 宛てに一斉に送ります。
 7. 各 Codex は `complete` か `fail` を送ってから終了します。
-8. Opus は各 `codex exec` の終了を確認し、終端になっていないタスクを `task close` で閉じます。
+8. Claude Code は各 `codex exec` の終了を確認し、終端になっていないタスクを `task close` で閉じます。
 
 ## 11. 検討した代替案
 
@@ -459,7 +459,7 @@ Linux での検証は行っていません。
 ## 13. 未確定事項
 
 - Linux での段階0の検証は未実施です。
-- `ask` の待ち時間の既定値（300秒）は、段階4では変える理由が見つかりませんでした。回答までの時間は約7秒でした。Opus が長い作業の途中で通知への対応が遅れる場合については、まだ確かめていません。
+- `ask` の待ち時間の既定値（300秒）は、段階4では変える理由が見つかりませんでした。回答までの時間は約7秒でした。委譲元の Claude Code が長い作業の途中で通知への対応が遅れる場合については、まだ確かめていません。
 - Codex が MCP の取り消し通知を実際に送るかどうかは確かめていません。単体テストでは、合成した通知で動作を確かめています。
 - タスクの終了後も古い MCP サーバが動いている間に同じ担当者名でタスクを登録すると、古いサーバの `ask` が新しいタスクのメッセージを取り出す場合があります。10.3節の手順では、`codex exec` の終了を確かめてからタスクを閉じるため、この状態は起きません。
 - 終端状態のタスクは、ブローカーを再起動するまで状態表に残ります。終端タスクの蓄積で全件の応答が 1 MiB を超えた場合も、`agentbus tasks --active` で終端以外のタスクを照会できます。絞り込んだ応答自体が上限を超える場合は、ブローカーが `response too large` を返します。MCP サーバは起動時に担当タスクを1件だけ照会するため、ほかのタスクの件数は起動に影響しません。

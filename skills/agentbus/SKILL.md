@@ -1,11 +1,11 @@
 ---
 name: agentbus
-description: agentbus を使って Codex（codex exec）に作業を委譲し、作業中の質問に答えたり、方針修正を送ったり、複数の Codex に共通の指示を一斉に送ったりする。途中で判断を仰がれそうな委譲、作業中に方針を変える可能性がある委譲、Codex 2体以上への同時の委譲（Opus 1 対 Codex N）、または利用者が agentbus を名指ししたときに使う。結果を一度受け取れば済む調査、レビュー、単発の実装には使わず、codex exec を直接使う。Use for interactive or parallel delegation to Codex via agentbus.
+description: agentbus を使って Codex（codex exec）に作業を委譲し、作業中の質問に答えたり、方針修正を送ったり、複数の Codex に共通の指示を一斉に送ったりする。途中で判断を仰がれそうな委譲、作業中に方針を変える可能性がある委譲、Codex 2体以上への同時の委譲（Claude Code 1 対 Codex N）、または利用者が agentbus を名指ししたときに使う。結果を一度受け取れば済む調査、レビュー、単発の実装には使わず、codex exec を直接使う。Use for interactive or parallel delegation to Codex via agentbus.
 ---
 
 # agentbus による Codex への委譲
 
-agentbus は、Opus と Codex のあいだで質問、回答、進捗報告、方針修正を中継するブローカーです。Codex は MCP ツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Opus は CLI でブローカーとやり取りします。設計の詳細は [docs/design.md](https://github.com/izawa/agentbus/blob/main/docs/design.md) にあります。
+agentbus は、Claude Code と Codex のあいだで質問、回答、進捗報告、方針修正を中継するブローカーです。Codex は MCP ツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Claude Code は CLI でブローカーとやり取りします。設計の詳細は [docs/design.md](https://github.com/izawa/agentbus/blob/main/docs/design.md) にあります。
 
 ## 前提
 
@@ -53,10 +53,10 @@ AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; exec "$AB" daemon --socket "$R
 Codex を起動する前に、Monitor ツールで次のコマンドを起動します。`timeout_ms` は上限の 1800000 にします。
 
 ```bash
-set -o pipefail; AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; "$AB" watch --socket "$RUN/bus.sock" --as opus 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
+set -o pipefail; AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; "$AB" watch --socket "$RUN/bus.sock" --as claude 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
 ```
 
-起動したら `"$AB" list --socket "$RUN/bus.sock"` を実行し、`opus` の `connected` が `true` であることを確かめます。
+起動したら `"$AB" list --socket "$RUN/bus.sock"` を実行し、`claude` の `connected` が `true` であることを確かめます。
 
 Codex からのメッセージは1行の JSON として通知されます。長い本文は通知の中で切り詰められるので、全文は `$RUN/watch.jsonl` で読みます。
 
@@ -71,8 +71,8 @@ Monitor が止まったら、次のように対処します。
 
 ```bash
 AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
-"$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-1 "（依頼の要約）"
-"$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-2 --context <contextId> "（依頼の要約）"
+"$AB" task start --socket "$RUN/bus.sock" --as claude --assignee codex-1 "（依頼の要約）"
+"$AB" task start --socket "$RUN/bus.sock" --as claude --assignee codex-2 --context <contextId> "（依頼の要約）"
 ```
 
 応答の `taskId` と担当者名の組を控えます。登録時の本文はログに残るだけで、Codex には届きません。実際の依頼は、手順5の依頼文に書きます。
@@ -88,7 +88,7 @@ AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
 
 - 目的と完了条件
 - 対象のファイルと、変更してよい範囲
-- 検証の方法。Codex のサンドボックスでは Unix ドメインソケットの bind が拒否されるので、ソケットを使うテストは Opus が実行すると書きます。
+- 検証の方法。Codex のサンドボックスでは Unix ドメインソケットの bind が拒否されるので、ソケットを使うテストは委譲元が実行すると書きます。
 - 文体の指定がある場合は、文書とコードコメントを分けて書きます。
 
 Codex は Bash ツールの `run_in_background: true` で、担当者ごとに起動します。起動スクリプトは、依頼文が読めないか空の場合、Codex を起動せずに終了コード2で終わります。Codex が終了すると、バックグラウンドタスクの完了通知が届きます。
@@ -110,20 +110,20 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
 
 ### 6. 通知に対応する
 
-依頼者としての操作には、すべて `--socket "$RUN/bus.sock" --as opus` を付けます。`send` と `reply` も、本文の引数を省くと標準入力を読むので、必ず渡します。
+依頼者としての操作には、すべて `--socket "$RUN/bus.sock" --as claude` を付けます。`send` と `reply` も、本文の引数を省くと標準入力を読むので、必ず渡します。
 
 - **質問**（`"state":"input-required"`）: 同じ行の `taskId` と `messageId` を使い、`reply` で答えます。`send` では質問の待機が解除されません。Codex は最長300秒しか待たないので、質問には先に答えます。期限を過ぎてから答えた場合、回答は通常のメッセージとして届き、Codex は次の `inbox` で読みます。
 
   ```bash
-  "$AB" reply --socket "$RUN/bus.sock" --as opus --task <taskId> --to-message <messageId> "（回答）"
+  "$AB" reply --socket "$RUN/bus.sock" --as claude --task <taskId> --to-message <messageId> "（回答）"
   ```
 
 - **進捗報告**（`"state":"working"`）: 判断が要る内容のときだけ対応します。
 - **方針修正**: 1人宛てと全員宛ては、次のように送ります。`@context` の応答の `results` に `full` があれば、その担当者には届いていません。`@context` は、同じコンテキストの未終了の担当者が64人を超えると、全員分を拒否します。
 
   ```bash
-  "$AB" send --socket "$RUN/bus.sock" --as opus --task <taskId> "（1人への方針修正）"
-  "$AB" send --socket "$RUN/bus.sock" --as opus --to @context --context <contextId> "（全員への方針修正）"
+  "$AB" send --socket "$RUN/bus.sock" --as claude --task <taskId> "（1人への方針修正）"
+  "$AB" send --socket "$RUN/bus.sock" --as claude --to @context --context <contextId> "（全員への方針修正）"
   ```
 
 - **完了**（`completed`、`failed`、`canceled`）: 手順7で結果を確かめます。
@@ -132,7 +132,7 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
 ### 7. 結果を確かめて取り込む
 
 - タスクの終端と、Codex のプロセスの終了を、それぞれ確かめます。プロセスが終了したのにタスクが終端でない場合は、`$RUN/out/codex-N.err` と最終回答（`$RUN/out/codex-N-last.md`）を読みます。そのうえで `task close --task <taskId> --state failed "（理由）"` で閉じます。取り消し後に止まった場合は `--state canceled` を使います。`task close` が受け付ける状態はこの2つだけです。終端報告が届かなかっただけで作業は終わっていた場合（受信箱が満杯で拒否されたなど）も `failed` で閉じ、成果物は最終回答と差分をもとに確かめて採否を決めます。
-- 完了報告の要約を鵜呑みにせず、差分（未追跡のファイルを含む）を読みます。ソケットを使うテストなど、Codex が実行できなかった検証は Opus が実行します。
+- 完了報告の要約を鵜呑みにせず、差分（未追跡のファイルを含む）を読みます。ソケットを使うテストなど、Codex が実行できなかった検証は自分で実行します。
 - Codex はコミットしないので、worktree のブランチを merge しても変更は移りません。worktree の変更は、未追跡のファイルと削除を含む差分（パッチ）にして、レビューしてから元のチェックアウトに当てます。まず、パッチを作ります。
 
   ```bash
@@ -153,7 +153,7 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
 
 - 全担当者の Codex のプロセスが終了している。
 - `"$AB" tasks --socket "$RUN/bus.sock" --active` の応答に `tasks` がない（未終了のタスクがない）。
-- 登録した全タスクについて、担当者が送った終端の状態（`completed`、`failed`、`canceled`）の報告を読んでいる。Opus が `task close` で閉じたタスクは除きます。
+- 登録した全タスクについて、担当者が送った終端の状態（`completed`、`failed`、`canceled`）の報告を読んでいる。自分が `task close` で閉じたタスクは除きます。
 
 報告は通常 `$RUN/watch.jsonl` にあります。ない場合は、Monitor が止まっている間に届いた報告が受信箱に残っている可能性があるので、Monitor を張り直します。それでもない場合は（watch が受け取った直後に止まったなど）、ブローカーのログから読みます。ログには全メッセージが記録されています。
 

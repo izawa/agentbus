@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-agentbus is a broker and a Claude Code plugin that lets Claude Code (Opus) stay in conversation with Codex while Codex works on a delegated task.
+agentbus is a broker and a Claude Code plugin that lets Claude Code stay in conversation with Codex while Codex works on a delegated task.
 
 ## How is this different from a one-shot Codex delegation?
 
@@ -24,7 +24,7 @@ Requirements:
 - macOS or Linux
 - Go 1.27.3 or later
 - [Codex CLI](https://github.com/openai/codex), signed in
-- Claude Code with the Monitor tool (the skill keeps `agentbus watch` running in it)
+- Claude Code with the Monitor tool (the skill keeps `agentbus watch` running in it). Any Claude model works (Opus, Sonnet, Fable, and so on).
 - bash and python3 (used by the skill's launcher script)
 
 1. Install the agentbus binary:
@@ -53,7 +53,7 @@ The skill starts a broker for each delegation, launches Codex, answers its quest
 agentbus is a broker that relays messages between agents running on the same host. Messages travel over a Unix domain socket as newline-delimited JSON. The [design document](docs/design.md) (in Japanese) describes the protocol and the task state machine, which follows the task states of A2A.
 
 - **Codex side.** `agentbus mcp` is a stdio MCP server that Codex loads. It exposes six tools: `ask` (send a question and wait for the answer), `report` (progress), `inbox` (receive course corrections and cancel requests), `complete`, `fail`, and `cancel_ack`.
-- **Opus side.** Opus keeps `agentbus watch` running in its Monitor tool, so every message from Codex arrives as a notification, and uses short-lived CLI commands (`reply`, `send`, `task start`, `task cancel`, `task close`, `tasks`, `list`) to answer and steer.
+- **Claude Code side.** Claude Code keeps `agentbus watch` running in its Monitor tool, so every message from Codex arrives as a notification, and uses short-lived CLI commands (`reply`, `send`, `task start`, `task cancel`, `task close`, `tasks`, `list`) to answer and steer.
 - **Broker.** `agentbus daemon` tracks each task's state (`submitted`, `working`, `input-required`, `completed`, `failed`, `canceled`), routes messages within a task automatically, broadcasts to every open task of a delegation with `--to @context`, and times out unanswered questions.
 
 The following sections show how to drive the CLI by hand, without the skill.
@@ -69,18 +69,18 @@ go build -o agentbus ./cmd/agentbus
 
 The broker listens on `~/.agentbus/bus.sock` by default. Keep this terminal open, and run the remaining commands from the root of the repository as well.
 
-## Receiving messages and registering a task in Opus
+## Receiving messages and registering a task in Claude Code
 
-Start the following command in Opus's Monitor tool (or in a second terminal if you are trying it by hand). From then on, `watch` prints each question or progress report from Codex to standard output as one line of JSON.
+Start the following command in Claude Code's Monitor tool (or in a second terminal if you are trying it by hand). From then on, `watch` prints each question or progress report from Codex to standard output as one line of JSON.
 
 ```sh
-./agentbus watch --as opus
+./agentbus watch --as claude
 ```
 
-Register the assignee and the request with Opus's Bash tool (or in a third terminal). This example uses `cli-review-1` as the task ID and `cli-review` as the context ID, which groups related tasks.
+Register the assignee and the request with Claude Code's Bash tool (or in a third terminal). This example uses `cli-review-1` as the task ID and `cli-review` as the context ID, which groups related tasks.
 
 ```sh
-./agentbus task start --as opus --assignee codex-1 --task cli-review-1 --context cli-review \
+./agentbus task start --as claude --assignee codex-1 --task cli-review-1 --context cli-review \
   'Compare the CLI arguments with the design document and report any differences.'
 ```
 
@@ -90,7 +90,7 @@ Commands that send or query (`send`, `reply`, `task`, `tasks`, `list`) print the
 
 ## Launching Codex with the MCP server
 
-After registering the task, Opus runs the following command in the background. Codex receives the request in its startup prompt. Pass the assignee name and task ID used at registration to `agentbus mcp`.
+After registering the task, Claude Code runs the following command in the background. Codex receives the request in its startup prompt. Pass the assignee name and task ID used at registration to `agentbus mcp`.
 
 ```sh
 codex exec \
@@ -106,19 +106,19 @@ codex exec \
 
 `default_tools_approval_mode` lets Codex call this MCP server's tools without per-call approval. Set `tool_timeout_sec` to 330 seconds, longer than the 300-second limit on waiting for an answer to `ask`.
 
-## Instructions, replies, and status from Opus
+## Instructions, replies, and status from Claude Code
 
 Send an instruction to one assignee with `--task`. Send a shared instruction with `--to @context` to the assignees of every open task in the given context. An assignee whose mailbox is full does not receive it and is marked `full` in the response's `results`. If more than 64 assignees match, the whole request is rejected with `too many recipients (max 64)`.
 
 ```sh
-./agentbus send --as opus --task cli-review-1 'Also check the required arguments of reply.'
-./agentbus send --as opus --to @context --context cli-review 'Include the names of the files you checked in your reports.'
+./agentbus send --as claude --task cli-review-1 'Also check the required arguments of reply.'
+./agentbus send --as claude --to @context --context cli-review 'Include the names of the files you checked in your reports.'
 ```
 
 To answer a question, pass the question's `taskId` shown by `watch` to `--task`, and the `messageId` on the same line to `--to-message`.
 
 ```sh
-./agentbus reply --as opus --task cli-review-1 --to-message '<messageId of the question>' 'Only cover the required arguments.'
+./agentbus reply --as claude --task cli-review-1 --to-message '<messageId of the question>' 'Only cover the required arguments.'
 ```
 
 `tasks` shows the state of each task, and `list` shows the participants and whether each has a receiving connection (the one `watch` or `agentbus mcp` holds). `tasks --active` shows only tasks that have not reached a terminal state.
@@ -132,13 +132,13 @@ To answer a question, pass the question's `taskId` shown by `watch` to `--task`,
 To cancel work in progress, ask the assignee to cancel. The cancellation is final when the assignee stops working and calls `cancel_ack`.
 
 ```sh
-./agentbus task cancel --as opus --task cli-review-1 'The scope changed. Please stop working.'
+./agentbus task cancel --as claude --task cli-review-1 'The scope changed. Please stop working.'
 ```
 
-If `codex exec` exits while its task is still open, Opus closes the task with `task close`. Use `--state failed` for an abnormal exit, and `--state canceled` to finalize a cancellation.
+If `codex exec` exits while its task is still open, Claude Code closes the task with `task close`. Use `--state failed` for an abnormal exit, and `--state canceled` to finalize a cancellation.
 
 ```sh
-./agentbus task close --as opus --task cli-review-1 --state failed 'Codex exited abnormally before reporting completion.'
+./agentbus task close --as claude --task cli-review-1 --state failed 'Codex exited abnormally before reporting completion.'
 ```
 
 ## End-to-end check

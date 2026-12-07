@@ -63,9 +63,9 @@ for attempt in {1..100}; do
   sleep 0.1
 done
 [[ -S $socket ]] || fail 'daemon の起動が時間切れになりました。'
-"$agentbus" watch --socket "$socket" --as opus >"$work/opus.out" 2>"$work/watch.err" &
+"$agentbus" watch --socket "$socket" --as claude >"$work/claude.out" 2>"$work/watch.err" &
 watch_pid=$!
-task_id=$("$agentbus" task start --socket "$socket" --as opus --assignee codex-1 'agentbus の動作確認' |
+task_id=$("$agentbus" task start --socket "$socket" --as claude --assignee codex-1 'agentbus の動作確認' |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["taskId"])')
 
 artifact=$repo/docs/design.md
@@ -92,7 +92,7 @@ codex_pid=$!
 question=''
 deadline=$((SECONDS + 240))
 while (( SECONDS < deadline )); do
-  question=$(python3 - "$work/opus.out" "$task_id" <<'PY'
+  question=$(python3 - "$work/claude.out" "$task_id" <<'PY'
 import json
 import sys
 
@@ -113,8 +113,8 @@ done
 [[ -n $question ]] || fail '240秒以内に質問が届きませんでした。'
 policy='方針修正：テスト名には test_ を付けてください。'
 answer='モックを使ってください。'
-"$agentbus" send --socket "$socket" --as opus --task "$task_id" "$policy"
-"$agentbus" reply --socket "$socket" --as opus --task "$task_id" --to-message "$question" "$answer"
+"$agentbus" send --socket "$socket" --as claude --task "$task_id" "$policy"
+"$agentbus" reply --socket "$socket" --as claude --task "$task_id" --to-message "$question" "$answer"
 
 deadline=$((SECONDS + 300))
 while kill -0 "$codex_pid" 2>/dev/null; do
