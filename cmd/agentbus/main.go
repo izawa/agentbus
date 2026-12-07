@@ -1,8 +1,17 @@
 // agentbus はホストローカルのエージェント間通信を中継する。設計書は docs/design.md。
 //
 //	agentbus daemon [--socket PATH] [--log-dir DIR]
-//	agentbus send   --as NAME --to NAME[,NAME...] [TEXT...]   （TEXT がなければ標準入力を読む）
+//	agentbus send   --as NAME --to NAME[,NAME...] [TEXT...]       名前を指定して送る
+//	agentbus send   --as NAME --task ID [TEXT...]                  タスクの相手側に送る
+//	agentbus send   --as NAME --to @context --context ID [TEXT...] 委譲全体に一斉に送る
+//	agentbus reply  --as NAME --task ID --to-message ID [TEXT...]
 //	agentbus watch  --as NAME [--description TEXT]
+//	agentbus task start  --as NAME --assignee NAME [--task ID] [--context ID] [TEXT...]
+//	agentbus task cancel --as NAME --task ID [TEXT...]
+//	agentbus task close  --as NAME --task ID --state failed|canceled [TEXT...]
+//	agentbus tasks | list
+//
+// send、reply、task start は、TEXT がなければ標準入力を読む。
 package main
 
 import (
@@ -15,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"agentbus/internal/broker"
 	"agentbus/internal/client"
@@ -35,6 +45,14 @@ func main() {
 		err = runSend(os.Args[2:])
 	case "watch":
 		err = runWatch(os.Args[2:])
+	case "reply":
+		err = runReply(os.Args[2:])
+	case "task":
+		err = runTask(os.Args[2:])
+	case "tasks":
+		err = runQuery("tasks", protocol.OpTasks, os.Args[2:])
+	case "list":
+		err = runQuery("list", protocol.OpList, os.Args[2:])
 	default:
 		usage()
 	}
@@ -45,7 +63,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|watch [flags]")
+	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|reply|watch|task start|task cancel|task close|tasks|list [flags]")
 	os.Exit(2)
 }
 
@@ -95,34 +113,135 @@ func runSend(args []string) error {
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	socket := socketFlag(fs)
 	as := fs.String("as", "", "送信者名（必須）")
-	to := fs.String("to", "", "宛先名。複数はカンマ区切り（必須）")
+	to := fs.String("to", "", "宛先名。複数はカンマ区切り。@context で委譲全体に送る")
+	taskID := fs.String("task", "", "タスク ID。指定すると宛先はタスクの相手側になる")
+	contextID := fs.String("context", "", "contextId。--to @context のときは必須")
 	fs.Parse(args)
-	if *as == "" || *to == "" {
-		return errors.New("--as and --to are required")
+	if *as == "" || (*to == "") == (*taskID == "") {
+		return errors.New("--as and exactly one of --to and --task are required")
 	}
+	parts, err := textParts(fs, true)
+	if err != nil {
+		return err
+	}
+	req := protocol.Request{Op: protocol.OpSend, TaskID: *taskID, ContextID: *contextID, Parts: parts}
+	if *to != "" {
+		req.To = strings.Split(*to, ",")
+	}
+	return request(*socket, *as, req)
+}
 
-	text := strings.Join(fs.Args(), " ")
-	if fs.NArg() == 0 {
-		b, err := io.ReadAll(io.LimitReader(os.Stdin, protocol.MaxClientFrame+1))
+func runReply(args []string) error {
+	fs := flag.NewFlagSet("reply", flag.ExitOnError)
+	socket := socketFlag(fs)
+	as := fs.String("as", "", "送信者名（必須）")
+	taskID := fs.String("task", "", "タスク ID（必須）")
+	replyTo := fs.String("to-message", "", "回答する質問の messageId（必須）")
+	fs.Parse(args)
+	if *as == "" || *taskID == "" || *replyTo == "" {
+		return errors.New("--as, --task and --to-message are required")
+	}
+	parts, err := textParts(fs, true)
+	if err != nil {
+		return err
+	}
+	return request(*socket, *as, protocol.Request{Op: protocol.OpSend, TaskID: *taskID, ReplyTo: *replyTo, Parts: parts})
+}
+
+func runTask(args []string) error {
+	if len(args) < 1 {
+		usage()
+	}
+	fs := flag.NewFlagSet("task "+args[0], flag.ExitOnError)
+	socket := socketFlag(fs)
+	as := fs.String("as", "", "依頼者名（必須）")
+	taskID := fs.String("task", "", "タスク ID")
+	switch args[0] {
+	case "start":
+		assignee := fs.String("assignee", "", "担当者名（必須）")
+		contextID := fs.String("context", "", "contextId。省略すると新しく採番する")
+		fs.Parse(args[1:])
+		if *as == "" || *assignee == "" {
+			return errors.New("--as and --assignee are required")
+		}
+		// ID は依頼者が決める。codex exec の起動引数に渡せるよう、応答に含めて出力する（6.4節）。
+		if *taskID == "" {
+			*taskID = protocol.NewULID(time.Now())
+		}
+		if *contextID == "" {
+			*contextID = protocol.NewULID(time.Now())
+		}
+		parts, err := textParts(fs, true)
 		if err != nil {
 			return err
 		}
+		return request(*socket, *as, protocol.Request{
+			Op: protocol.OpTaskStart, TaskID: *taskID, ContextID: *contextID, Assignee: *assignee, Parts: parts,
+		})
+	case "cancel", "close":
+		var state *string
+		if args[0] == "close" {
+			state = fs.String("state", "", "確定する状態（failed か canceled、必須）")
+		}
+		fs.Parse(args[1:])
+		if *as == "" || *taskID == "" {
+			return errors.New("--as and --task are required")
+		}
+		parts, err := textParts(fs, false)
+		if err != nil {
+			return err
+		}
+		req := protocol.Request{Op: protocol.OpTaskCancel, TaskID: *taskID, Parts: parts}
+		if args[0] == "close" {
+			req.Op, req.State = protocol.OpTaskClose, *state
+		}
+		return request(*socket, *as, req)
+	default:
+		usage()
+		return nil
+	}
+}
+
+// runQuery は tasks と list を処理する。照会だけなので、名前は既定値で構わない。
+func runQuery(name, op string, args []string) error {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	socket := socketFlag(fs)
+	as := fs.String("as", "agentbus-cli", "接続に使う名前")
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	return request(*socket, *as, protocol.Request{Op: op})
+}
+
+// textParts は位置引数を本文にする。位置引数がなく stdin が true なら、標準入力を読む。
+// 本文がない場合は nil を返す。
+func textParts(fs *flag.FlagSet, stdin bool) ([]protocol.Part, error) {
+	text := strings.Join(fs.Args(), " ")
+	if fs.NArg() == 0 {
+		if !stdin {
+			return nil, nil
+		}
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, protocol.MaxClientFrame+1))
+		if err != nil {
+			return nil, err
+		}
 		if len(b) > protocol.MaxClientFrame {
-			return fmt.Errorf("input exceeds %d bytes", protocol.MaxClientFrame)
+			return nil, fmt.Errorf("input exceeds %d bytes", protocol.MaxClientFrame)
 		}
 		text = strings.TrimSuffix(string(b), "\n")
 	}
+	return []protocol.Part{{Text: text}}, nil
+}
 
-	c, err := client.Dial(*socket, *as, false, "")
+// request は送信専用接続で要求を1件送り、応答を1行の JSON で出力する。
+func request(socket, as string, req protocol.Request) error {
+	c, err := client.Dial(socket, as, false, "")
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	resp, err := c.Do(protocol.Request{
-		Op:    protocol.OpSend,
-		To:    strings.Split(*to, ","),
-		Parts: []protocol.Part{{Text: text}},
-	})
+	resp, err := c.Do(req)
 	printJSON(resp)
 	return err
 }

@@ -25,6 +25,8 @@ const (
 	defaultRecvMax      = 100
 	maxRecvMax          = 1000
 	maxWait             = 5 * time.Minute
+	// maxDescription は hello の description の上限。list の応答が上限に収まりやすくするため。
+	maxDescription = 1024
 	// recvOverhead は recv 応答のうちメッセージ以外の部分に見込むバイト数。
 	recvOverhead = 256
 )
@@ -42,6 +44,7 @@ type Broker struct {
 	cfg   Config
 	log   *logWriter
 	boxes map[string]*mailbox
+	tasks map[string]*task
 
 	ops      chan func()
 	quit     chan struct{}
@@ -54,9 +57,23 @@ type Broker struct {
 }
 
 type mailbox struct {
-	q         [][]byte // ログと同じ形の JSON
-	receiving bool
-	waiter    *waiter
+	q           []entry
+	receiving   bool
+	description string
+	waiter      *waiter
+}
+
+// entry はメールボックスの要素。taskID は配送先にとってのタスクで、終端時の未読破棄に使う。
+type entry struct {
+	line   []byte // ログと同じ形の JSON
+	taskID string
+}
+
+// delivery は1件の送信で受け付けた宛先1つ。
+type delivery struct {
+	name   string
+	mb     *mailbox
+	taskID string
 }
 
 type waiter struct {
@@ -88,6 +105,7 @@ func New(cfg Config) (*Broker, error) {
 		cfg:      cfg,
 		log:      lw,
 		boxes:    map[string]*mailbox{},
+		tasks:    map[string]*task{},
 		ops:      make(chan func()),
 		quit:     make(chan struct{}),
 		loopDone: make(chan struct{}),
@@ -167,6 +185,12 @@ func (b *Broker) Close() error {
 	}
 	b.mu.Unlock()
 	b.wg.Wait()
+	// 未回答の質問のタイマーを止める。停止後に発火しても b.do は何もしないが、参照を早く手放すため。
+	b.do(func() {
+		for _, t := range b.tasks {
+			b.stopQuestion(t)
+		}
+	})
 	close(b.quit)
 	<-b.loopDone
 	return b.log.close()
@@ -234,7 +258,12 @@ func (b *Broker) handle(c *net.UnixConn) {
 		if !ok {
 			return
 		}
-		if err := protocol.WriteFrame(c, resp, protocol.MaxBrokerFrame); err != nil {
+		err := protocol.WriteFrame(c, resp, protocol.MaxBrokerFrame)
+		if errors.Is(err, protocol.ErrFrameTooLarge) {
+			// 一覧が大きすぎる場合など。応答を書けなかっただけなので、接続は続ける。
+			err = protocol.WriteFrame(c, protocol.Response{Error: "response too large"}, protocol.MaxBrokerFrame)
+		}
+		if err != nil {
 			return
 		}
 	}
@@ -252,6 +281,16 @@ func (b *Broker) dispatch(s *session, req *protocol.Request, reqs <-chan readRes
 		return b.sendReq(s, req), true
 	case protocol.OpRecv:
 		return b.recv(s, req, reqs)
+	case protocol.OpTaskStart:
+		return b.taskStart(s, req), true
+	case protocol.OpTaskCancel:
+		return b.taskCancel(s, req), true
+	case protocol.OpTaskClose:
+		return b.taskClose(s, req), true
+	case protocol.OpTasks:
+		return b.listTasks(), true
+	case protocol.OpList:
+		return b.listParticipants(), true
 	default:
 		return protocol.Response{Error: fmt.Sprintf("unknown op %q", req.Op)}, true
 	}
@@ -263,6 +302,9 @@ func (b *Broker) hello(s *session, req *protocol.Request) protocol.Response {
 	}
 	if req.V != protocol.Version {
 		return protocol.Response{Error: fmt.Sprintf("unsupported version %d", req.V)}
+	}
+	if len(req.Description) > maxDescription {
+		return protocol.Response{Error: fmt.Sprintf("description exceeds %d bytes", maxDescription)}
 	}
 	if err := protocol.ValidateName(req.Name); err != nil {
 		return protocol.Response{Error: err.Error()}
@@ -283,11 +325,9 @@ func (b *Broker) hello(s *session, req *protocol.Request) protocol.Response {
 				errMsg = "log write failed: " + err.Error()
 				return
 			}
-			if mb == nil {
-				mb = &mailbox{}
-				b.boxes[req.Name] = mb
-			}
+			mb = b.box(req.Name)
 			mb.receiving = true
+			mb.description = req.Description
 		}
 	}) {
 		return protocol.Response{Error: "broker is shutting down"}
@@ -318,6 +358,32 @@ func (b *Broker) release(s *session) {
 }
 
 func (b *Broker) sendReq(s *session, req *protocol.Request) protocol.Response {
+	// 本文を省けるのは、着手の表明（working）と取り消しの確定（canceled）だけにする。
+	if len(req.Parts) > 0 || (req.State != protocol.StateWorking && req.State != protocol.StateCanceled) {
+		if err := protocol.ValidateParts(req.Parts); err != nil {
+			return protocol.Response{Error: err.Error()}
+		}
+	}
+	if err := validateArtifacts(req.Artifacts); err != nil {
+		return protocol.Response{Error: err.Error()}
+	}
+	switch {
+	case req.TaskID != "":
+		if len(req.To) > 0 {
+			return protocol.Response{Error: "to must be omitted when taskId is given"}
+		}
+		return b.run(func() protocol.Response { return b.taskSend(s, req) })
+	case req.State != "" || req.ReplyTo != "" || req.TimeoutSec != 0 || len(req.Artifacts) > 0:
+		return protocol.Response{Error: "state, replyTo, timeoutSec and artifacts require taskId"}
+	case req.To.IsContext():
+		if req.ContextID == "" {
+			return protocol.Response{Error: "contextId is required for @context"}
+		}
+		return b.run(func() protocol.Response { return b.contextSend(s, req) })
+	}
+	if req.ContextID != "" {
+		return protocol.Response{Error: "contextId requires taskId or to \"@context\""}
+	}
 	if len(req.To) == 0 {
 		return protocol.Response{Error: "to is empty"}
 	}
@@ -335,64 +401,85 @@ func (b *Broker) sendReq(s *session, req *protocol.Request) protocol.Response {
 			to = append(to, n)
 		}
 	}
-	if err := protocol.ValidateParts(req.Parts); err != nil {
-		return protocol.Response{Error: err.Error()}
-	}
+	return b.run(func() protocol.Response { return b.send(s, to, req.Parts) })
+}
+
+// run は f を中核ループで実行し、その応答を返す。
+func (b *Broker) run(f func() protocol.Response) protocol.Response {
 	var resp protocol.Response
-	if !b.do(func() { resp = b.send(s.name, s.cred.PID, to, req.Parts) }) {
+	if !b.do(func() { resp = f() }) {
 		return protocol.Response{Error: "broker is shutting down"}
 	}
 	return resp
 }
 
-// send は中核ループで実行する。宛先を検査し、ログに書いてからメールボックスに入れる。
-// 記録するメッセージの to は、実際に受け付けた宛先だけにする。ログだけで誰に届いたかが分かる。
-func (b *Broker) send(from string, pid int, to []string, parts []protocol.Part) protocol.Response {
+// send は名前を指定した、タスクに属さない送信を中核ループで処理する。
+func (b *Broker) send(s *session, to []string, parts []protocol.Part) protocol.Response {
 	results := make(map[string]string, len(to))
-	var accepted []*mailbox
-	var acceptedNames []string
+	var ds []delivery
 	for _, n := range to {
 		mb := b.boxes[n]
 		switch {
 		case mb == nil:
 			results[n] = protocol.ResultUnknown
-		case len(mb.q) >= b.cfg.MailboxLimit:
+		case b.full(mb):
 			results[n] = protocol.ResultFull
 		default:
 			results[n] = protocol.ResultQueued
-			accepted = append(accepted, mb)
-			acceptedNames = append(acceptedNames, n)
+			ds = append(ds, delivery{name: n, mb: mb})
 		}
 	}
-	if len(accepted) == 0 {
+	if len(ds) == 0 {
 		return protocol.Response{Error: "no recipient accepted the message", Results: results}
 	}
+	msg := protocol.Message{From: s.name, PID: s.cred.PID, Parts: parts}
+	if err := b.commit(&msg, ds); err != nil {
+		return protocol.Response{Error: err.Error()}
+	}
+	return protocol.Response{OK: true, MessageID: msg.MessageID, TS: msg.TS, Results: results}
+}
 
+// commit は msg に ID、時刻、宛先を付け、ログに書いてから各宛先のメールボックスに入れる。中核ループで実行する。
+// 記録するメッセージの to は、実際に受け付けた宛先だけにする。ログだけで誰に届いたかが分かる。
+// 空きの確認は呼び出し側が行う。失敗した場合は、ログもメールボックスも変えない。
+func (b *Broker) commit(msg *protocol.Message, ds []delivery) error {
 	now := b.cfg.Now()
-	msg := protocol.Message{
-		MessageID: protocol.NewULID(now),
-		TS:        formatTS(now),
-		From:      from,
-		PID:       pid,
-		To:        acceptedNames,
-		Parts:     parts,
+	msg.MessageID = protocol.NewULID(now)
+	msg.TS = formatTS(now)
+	msg.To = make([]string, len(ds))
+	for i, d := range ds {
+		msg.To[i] = d.name
 	}
 	line, err := protocol.Marshal(msg)
 	if err != nil {
-		return protocol.Response{Error: "marshal: " + err.Error()}
+		return fmt.Errorf("marshal: %w", err)
 	}
 	// 再符号化で長くなる場合がある（U+2028 のエスケープなど）。recv 応答に1件で収まらないものは受け付けない。
 	if len(line)+recvOverhead > protocol.MaxBrokerFrame {
-		return protocol.Response{Error: "message too large after encoding"}
+		return errors.New("message too large after encoding")
 	}
 	if err := b.log.write(now, line); err != nil {
-		return protocol.Response{Error: "log write failed: " + err.Error()}
+		return fmt.Errorf("log write failed: %w", err)
 	}
-	for _, mb := range accepted {
-		mb.q = append(mb.q, line)
-		b.wake(mb)
+	for _, d := range ds {
+		d.mb.q = append(d.mb.q, entry{line: line, taskID: d.taskID})
+		b.wake(d.mb)
 	}
-	return protocol.Response{OK: true, MessageID: msg.MessageID, TS: msg.TS, Results: results}
+	return nil
+}
+
+// box は name のメールボックスを返す。なければ作る。中核ループで実行する。
+func (b *Broker) box(name string) *mailbox {
+	mb := b.boxes[name]
+	if mb == nil {
+		mb = &mailbox{}
+		b.boxes[name] = mb
+	}
+	return mb
+}
+
+func (b *Broker) full(mb *mailbox) bool {
+	return len(mb.q) >= b.cfg.MailboxLimit
 }
 
 func (b *Broker) recv(s *session, req *protocol.Request, reqs <-chan readResult) (protocol.Response, bool) {
@@ -475,7 +562,7 @@ func (mb *mailbox) take(max int) recvResult {
 	size := recvOverhead
 	n := 0
 	for n < len(mb.q) && n < max {
-		size += len(mb.q[n]) + 1
+		size += len(mb.q[n].line) + 1
 		if n > 0 && size > protocol.MaxBrokerFrame {
 			break
 		}
@@ -483,8 +570,8 @@ func (mb *mailbox) take(max int) recvResult {
 	}
 	msgs := make([]json.RawMessage, n)
 	for i := 0; i < n; i++ {
-		msgs[i] = mb.q[i]
-		mb.q[i] = nil // 取り出した本文を GC で回収できるようにする
+		msgs[i] = mb.q[i].line
+		mb.q[i] = entry{} // 取り出した本文を GC で回収できるようにする
 	}
 	mb.q = mb.q[n:]
 	if len(mb.q) == 0 {

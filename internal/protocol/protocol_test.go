@@ -56,3 +56,33 @@ func TestValidateName(t *testing.T) {
 		}
 	}
 }
+
+func TestRecipientsJSON(t *testing.T) {
+	ok := map[string]Recipients{
+		`"@context"`: {ToContext},
+		`["a","b"]`:  {"a", "b"},
+	}
+	for in, want := range ok {
+		var r Recipients
+		if err := json.Unmarshal([]byte(in), &r); err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if len(r) != len(want) || r[0] != want[0] {
+			t.Fatalf("%s: got %v", in, r)
+		}
+		out, _ := json.Marshal(r)
+		if string(out) != in {
+			t.Fatalf("round trip %s -> %s", in, out)
+		}
+	}
+	for _, in := range []string{`null`, `"bob"`, `["@context"]`, `1`} {
+		var req Request
+		if err := json.Unmarshal([]byte(`{"op":"send","to":`+in+`}`), &req); err == nil {
+			t.Errorf("%s: expected error", in)
+		}
+	}
+	var req Request
+	if err := json.Unmarshal([]byte(`{"op":"send"}`), &req); err != nil || req.To != nil {
+		t.Fatalf("omitted to: %v %v", err, req.To)
+	}
+}
