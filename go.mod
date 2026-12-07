@@ -1,4 +1,4 @@
-module usock_logger
+module agentbus
 
 go 1.27.3
 

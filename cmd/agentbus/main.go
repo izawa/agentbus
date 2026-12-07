@@ -16,9 +16,9 @@ import (
 	"strings"
 	"syscall"
 
-	"usock_logger/internal/broker"
-	"usock_logger/internal/client"
-	"usock_logger/internal/protocol"
+	"agentbus/internal/broker"
+	"agentbus/internal/client"
+	"agentbus/internal/protocol"
 )
 
 const watchWaitMs = 30_000

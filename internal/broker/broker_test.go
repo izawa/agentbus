@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"usock_logger/internal/client"
-	"usock_logger/internal/protocol"
+	"agentbus/internal/client"
+	"agentbus/internal/protocol"
 )
 
 type env struct {

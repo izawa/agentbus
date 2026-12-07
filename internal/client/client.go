@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 
-	"usock_logger/internal/protocol"
+	"agentbus/internal/protocol"
 )
 
 // Client はブローカーへの1本の接続。要求と応答は1対1で、同時に1件だけ扱う。

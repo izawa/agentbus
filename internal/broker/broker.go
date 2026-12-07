@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"usock_logger/internal/peercred"
-	"usock_logger/internal/protocol"
+	"agentbus/internal/peercred"
+	"agentbus/internal/protocol"
 )
 
 const (
