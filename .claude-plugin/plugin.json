@@ -1,6 +1,6 @@
 {
   "name": "agentbus",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Delegate work from Claude Code to Codex (codex exec) through the agentbus broker, answering Codex's questions and sending course corrections while it works.",
   "author": {
     "name": "Yukimitsu IZAWA",
