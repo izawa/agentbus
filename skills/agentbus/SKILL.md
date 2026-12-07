@@ -1,0 +1,164 @@
+---
+name: agentbus
+description: agentbus を使って Codex（codex exec）に作業を委譲し、作業中の質問に答えたり、方針修正を送ったり、複数の Codex に共通の指示を一斉に送ったりする。途中で判断を仰がれそうな委譲、作業中に方針を変える可能性がある委譲、Codex 2体以上への同時の委譲（Opus 1 対 Codex N）、または利用者が agentbus を名指ししたときに使う。結果を一度受け取れば済む調査、レビュー、単発の実装は codex スキルを使う。Use for interactive or parallel delegation to Codex via agentbus.
+---
+
+# agentbus による Codex への委譲
+
+agentbus は、Opus と Codex のあいだで質問、回答、進捗報告、方針修正を中継するブローカーです。Codex は MCP ツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Opus は CLI でブローカーとやり取りします。設計の詳細はリポジトリの `docs/design.md` にあります。
+
+## 前提
+
+- agentbus の実行ファイルは `~/go/bin/agentbus` です。PATH にはないので、絶対パスで呼びます。ない場合は、agentbus のリポジトリ（`~/Dropbox/git/agentbus`）で `go install ./cmd/agentbus` を実行します。GOBIN または GOPATH を変更していると別の場所に置かれるので、その場合は以下の `~/go/bin/agentbus` を読み替え、`run-codex.sh` には環境変数 `AGENTBUS_BIN` で同じパスを渡します。
+- codex は `~/.local/bin/codex` です。
+- `run-codex.sh` は zsh と python3 を使います。
+- このスキルのディレクトリ（`~/.claude/skills/agentbus`）に、起動スクリプト `run-codex.sh` と、Codex 全員に渡す共通の指示 `prompt.md` があります。
+
+最初に、次のコマンドで実行ファイルと依存コマンドがそろっていることを確かめます。
+
+```bash
+test -x ~/go/bin/agentbus && test -x ~/.local/bin/codex && test -x ~/.claude/skills/agentbus/run-codex.sh && command -v zsh && command -v python3
+```
+
+## コマンドの書き方
+
+Bash ツールのシェル変数は、呼び出しをまたいで残りません。以下の例は、各呼び出しの先頭で次の2つを設定し直す前提で書いています。`RUN` には、手順1で表示された絶対パスをそのまま書きます。
+
+```bash
+AB=~/go/bin/agentbus; RUN=/tmp/agentbus.XXXXXX
+```
+
+例の中の `<taskId>` のような山括弧は、実際の値に置き換えます。
+
+## 手順
+
+### 1. ブローカーを起動する
+
+委譲1回につき、専用のディレクトリとブローカーを1つ用意します。ソケットとログが委譲ごとに分かれるので、ほかの委譲と名前やログが混ざりません。macOS ではソケットのパスが104バイト未満でなければならないので、`$TMPDIR` ではなく短い `/tmp` の下に作ります。
+
+```bash
+RUN=$(mktemp -d /tmp/agentbus.XXXXXX) && chmod 700 "$RUN" && echo "$RUN"
+```
+
+何も表示されずに失敗した場合は、先へ進みません。ブローカーは Bash ツールの `run_in_background: true` で起動し、ターンをまたいで動かし続けます。
+
+```bash
+RUN=/tmp/agentbus.XXXXXX; exec ~/go/bin/agentbus daemon --socket "$RUN/bus.sock" --log-dir "$RUN/logs"
+```
+
+ブローカーは1秒もかからずに起動します。続けて `"$AB" list --socket "$RUN/bus.sock"` を実行し、JSON が返ることを確かめます。失敗した場合は、ブローカーのバックグラウンドタスクの出力を読み、終了していれば原因を直して起動し直します。`$RUN` の絶対パスと、ブローカーのバックグラウンドタスクの ID を控えておきます。ブローカーを再起動すると、未読とタスク状態は失われます。
+
+### 2. Monitor で受信口を常駐させる
+
+Codex を起動する前に、Monitor ツールで次のコマンドを起動します。`timeout_ms` は上限の 1800000 にします。
+
+```bash
+set -o pipefail; RUN=/tmp/agentbus.XXXXXX; ~/go/bin/agentbus watch --socket "$RUN/bus.sock" --as opus 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
+```
+
+起動したら `"$AB" list --socket "$RUN/bus.sock"` を実行し、`opus` の `connected` が `true` であることを確かめます。
+
+Codex からのメッセージは1行の JSON として通知されます。長い本文は通知の中で切り詰められるので、全文は `$RUN/watch.jsonl` で読みます。
+
+Monitor が止まったら、次のように対処します。
+
+- 期限で止まった場合は、手順8の終了条件を満たしていなければ、同じコマンドで張り直します。止まっていた間に届いたメッセージはブローカーの受信箱に残っており、張り直すと通知されます。
+- 期限より前に終了コード0以外で止まった場合は、`$RUN/watch.err` を読みます。ブローカーが止まっていれば手順1からやり直します。
+
+### 3. タスクを登録する
+
+担当者ごとに `task start` を実行します。最初の応答の `contextId` を、2件目以降の `--context` に渡します。担当者名は `codex-1`、`codex-2` のように分けます。本文の引数を省くと標準入力を読むので、必ず渡します。
+
+```bash
+AB=~/go/bin/agentbus; RUN=/tmp/agentbus.XXXXXX
+"$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-1 "（依頼の要約）"
+"$AB" task start --socket "$RUN/bus.sock" --as opus --assignee codex-2 --context <contextId> "（依頼の要約）"
+```
+
+応答の `taskId` と担当者名の組を控えます。登録時の本文はログに残るだけで、Codex には届きません。実際の依頼は、手順5の依頼文に書きます。
+
+### 4. 作業場所を決める
+
+- 調査やレビューなど、ファイルを変更しない作業では、対象のチェックアウトを全員で共有し、sandbox は既定の `read-only` のままにします。
+- ファイルを変更させる作業では、担当者ごとに git worktree を作り（`git worktree add -b <branch> "$RUN/wt-codex-1" <base>`）、sandbox を `workspace-write` にします。新しい worktree には、元のチェックアウトの未コミットの変更は入りません。その変更を前提にする依頼なら、先にコミットするか、作業場所を明記します。
+
+### 5. 依頼文を書いて Codex を起動する
+
+担当者ごとに、依頼文を `$RUN/task-codex-1.md` などに書きます。`prompt.md` の共通の指示は起動スクリプトが先頭に付けるので、依頼文には次のことだけを書きます。
+
+- 目的と完了条件
+- 対象のファイルと、変更してよい範囲
+- 検証の方法。Codex のサンドボックスでは Unix ドメインソケットの bind が拒否されるので、ソケットを使うテストは Opus が実行すると書きます。
+- 文体の指定がある場合は、文書とコードコメントを分けて書きます。
+
+Codex は Bash ツールの `run_in_background: true` で、担当者ごとに起動します。起動スクリプトは、依頼文が読めないか空の場合、Codex を起動せずに終了コード2で終わります。Codex が終了すると、バックグラウンドタスクの完了通知が届きます。
+
+ファイルを変更しない作業（sandbox は `read-only`）の例です。
+
+```bash
+RUN=/tmp/agentbus.XXXXXX; ~/.claude/skills/agentbus/run-codex.sh --socket "$RUN/bus.sock" --name codex-1 \
+  --task <taskId> --cwd "<対象のチェックアウト>" --prompt "$RUN/task-codex-1.md" --out-dir "$RUN/out"
+```
+
+worktree でファイルを変更させる作業の例です。
+
+```bash
+RUN=/tmp/agentbus.XXXXXX; ~/.claude/skills/agentbus/run-codex.sh --socket "$RUN/bus.sock" --name codex-1 \
+  --task <taskId> --cwd "$RUN/wt-codex-1" --prompt "$RUN/task-codex-1.md" --out-dir "$RUN/out" \
+  --sandbox workspace-write
+```
+
+### 6. 通知に対応する
+
+依頼者としての操作には、すべて `--socket "$RUN/bus.sock" --as opus` を付けます。`send` と `reply` も、本文の引数を省くと標準入力を読むので、必ず渡します。
+
+- **質問**（`"state":"input-required"`）: 同じ行の `taskId` と `messageId` を使い、`reply` で答えます。`send` では質問の待機が解除されません。Codex は最長300秒しか待たないので、質問には先に答えます。期限を過ぎてから答えた場合、回答は通常のメッセージとして届き、Codex は次の `inbox` で読みます。
+
+  ```bash
+  "$AB" reply --socket "$RUN/bus.sock" --as opus --task <taskId> --to-message <messageId> "（回答）"
+  ```
+
+- **進捗報告**（`"state":"working"`）: 判断が要る内容のときだけ対応します。
+- **方針修正**: 1人宛てと全員宛ては、次のように送ります。`@context` の応答の `results` に `full` があれば、その担当者には届いていません。`@context` は、同じコンテキストの未終了の担当者が64人を超えると、全員分を拒否します。
+
+  ```bash
+  "$AB" send --socket "$RUN/bus.sock" --as opus --task <taskId> "（1人への方針修正）"
+  "$AB" send --socket "$RUN/bus.sock" --as opus --to @context --context <contextId> "（全員への方針修正）"
+  ```
+
+- **完了**（`completed`、`failed`、`canceled`）: 手順7で結果を確かめます。
+- **取り消し**: `task cancel --task <taskId>` で要求すると、担当者は作業を止めて `canceled` を送ります。
+
+### 7. 結果を確かめて取り込む
+
+- タスクの終端と、Codex のプロセスの終了を、それぞれ確かめます。プロセスが終了したのにタスクが終端でない場合は、`$RUN/out/codex-N.err` と最終回答（`$RUN/out/codex-N-last.md`）を読みます。そのうえで `task close --task <taskId> --state failed "（理由）"` で閉じます。取り消し後に止まった場合は `--state canceled` を使います。`task close` が受け付ける状態はこの2つだけです。終端報告が届かなかっただけで作業は終わっていた場合（受信箱が満杯で拒否されたなど）も `failed` で閉じ、成果物は最終回答と差分をもとに確かめて採否を決めます。
+- 完了報告の要約を鵜呑みにせず、差分（未追跡のファイルを含む）を読みます。ソケットを使うテストなど、Codex が実行できなかった検証は Opus が実行します。
+- Codex はコミットしないので、worktree のブランチを merge しても変更は移りません。worktree の変更は、未追跡のファイルと削除を含む差分（パッチ）にして、レビューしてから元のチェックアウトに当てます。まず、パッチを作ります。
+
+  ```bash
+  RUN=/tmp/agentbus.XXXXXX; git -C "$RUN/wt-codex-1" add -A && git -C "$RUN/wt-codex-1" diff --cached --binary HEAD >"$RUN/codex-1.patch"
+  ```
+
+  パッチを読んでレビューし、取り込むと決めてから、別の呼び出しで元のチェックアウトに当てます。`--3way` は `--index` を含むので、対象のファイルに未ステージの変更があると失敗し、成功すると取り込んだ変更はステージされた状態になります。
+
+  ```bash
+  RUN=/tmp/agentbus.XXXXXX; git -C "<元のチェックアウト>" apply --3way "$RUN/codex-1.patch"
+  ```
+
+  当てた後、元のチェックアウトで `git status` と `git diff --cached` を読み、追加と削除を含めて意図どおりであることを確かめます。
+
+### 8. 後始末
+
+次の3つがすべて成り立つことを確かめます。
+
+- 全担当者の Codex のプロセスが終了している。
+- `"$AB" tasks --socket "$RUN/bus.sock" --active` の応答に `tasks` がない（未終了のタスクがない）。
+- 登録した全タスクについて、担当者が送った終端の状態（`completed`、`failed`、`canceled`）の報告を読んでいる。Opus が `task close` で閉じたタスクは除きます。
+
+報告は通常 `$RUN/watch.jsonl` にあります。ない場合は、Monitor が止まっている間に届いた報告が受信箱に残っている可能性があるので、Monitor を張り直します。それでもない場合は（watch が受け取った直後に止まったなど）、ブローカーのログから読みます。ログには全メッセージが記録されています。
+
+```bash
+RUN=/tmp/agentbus.XXXXXX; grep -h '"taskId":"<taskId>"' "$RUN"/logs/*.jsonl | grep -E '"state":"(completed|failed|canceled)"'
+```
+
+確かめたら、Monitor、ブローカーの順に TaskStop で止めます。worktree は、取り込んだ後に `git worktree remove --force "$RUN/wt-codex-1"` と `git branch -D <branch>` で片付けます。取り込めなかった変更があるときや、失敗を調べるときは、`$RUN`（ログ、`watch.jsonl`、`watch.err`、`out/`）を残します。
