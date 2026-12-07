@@ -12,10 +12,10 @@ With agentbus, Claude Code and a working Codex can exchange messages during the 
 
 - **Questions and answers.** Codex asks when it needs a decision and waits for the answer before continuing.
 - **Course corrections.** Claude Code can send additional instructions to one Codex or to every Codex in the same delegation at once.
-- **Cancellation.** Claude Code can ask Codex to stop, and Codex acknowledges.
+- **Cancellation.** Claude Code can ask Codex to stop, and Codex stops and acknowledges.
 - **Parallel work.** Claude Code can run two or more Codex instances on separate tasks and track each one's state (working, waiting for an answer, completed, and so on).
 
-For research, reviews, or small implementations where receiving the result once is enough, a one-shot delegation is still the simpler choice. Use agentbus for delegations that may need decisions or course corrections along the way, and for parallel delegation to several Codex instances.
+For research, reviews, or small one-off implementations where you only need the result once, a one-shot delegation is enough. Use agentbus for delegations that may need decisions or course corrections along the way, and for parallel delegation to several Codex instances.
 
 ## Quick start in Claude Code
 
@@ -50,64 +50,108 @@ The skill starts a broker for each delegation, launches Codex, answers its quest
 
 ## How it works
 
-agentbus relays messages between agents running on the same host over a Unix domain socket, as newline-delimited JSON. The [design document](docs/design.md) (in Japanese) describes the protocol and the task state machine, which follows the task states of A2A.
+agentbus is a broker that relays messages between agents running on the same host. Messages travel over a Unix domain socket as newline-delimited JSON. The [design document](docs/design.md) (in Japanese) describes the protocol and the task state machine, which follows the task states of A2A.
 
 - **Codex side.** `agentbus mcp` is a stdio MCP server that Codex loads. It exposes six tools: `ask` (send a question and wait for the answer), `report` (progress), `inbox` (receive course corrections and cancel requests), `complete`, `fail`, and `cancel_ack`.
 - **Opus side.** Opus keeps `agentbus watch` running in its Monitor tool, so every message from Codex arrives as a notification, and uses short-lived CLI commands (`reply`, `send`, `task start`, `task cancel`, `task close`, `tasks`, `list`) to answer and steer.
 - **Broker.** `agentbus daemon` tracks each task's state (`submitted`, `working`, `input-required`, `completed`, `failed`, `canceled`), routes messages within a task automatically, broadcasts to every open task of a delegation with `--to @context`, and times out unanswered questions.
 
-## Manual usage
+The following sections show how to drive the CLI by hand, without the skill.
 
-Build the binary and start the broker in one terminal:
+## Build and start the broker
+
+Run the following at the root of the repository:
 
 ```sh
 go build -o agentbus ./cmd/agentbus
 ./agentbus daemon
 ```
 
-The broker listens on `~/.agentbus/bus.sock` by default and logs every message and task operation to `~/.agentbus/logs/YYYY-MM-DD.jsonl` (change it with `--log-dir`).
+The broker listens on `~/.agentbus/bus.sock` by default. Keep this terminal open, and run the remaining commands from the root of the repository as well.
 
-In a second terminal (Opus runs it in its Monitor tool), receive messages. `watch` keeps running and prints each message as one line of JSON:
+## Receiving messages and registering a task in Opus
+
+Start the following command in Opus's Monitor tool (or in a second terminal if you are trying it by hand). From then on, `watch` prints each question or progress report from Codex to standard output as one line of JSON.
 
 ```sh
 ./agentbus watch --as opus
 ```
 
-In a third terminal (Opus uses its Bash tool), register a task:
+Register the assignee and the request with Opus's Bash tool (or in a third terminal). This example uses `cli-review-1` as the task ID and `cli-review` as the context ID, which groups related tasks.
 
 ```sh
-./agentbus task start --as opus --assignee codex-1 --task review-1 --context review \
-  'Compare the CLI flags with the design document and report any differences.'
+./agentbus task start --as opus --assignee codex-1 --task cli-review-1 --context cli-review \
+  'Compare the CLI arguments with the design document and report any differences.'
 ```
 
-Launch Codex with the agentbus MCP server, passing the assignee name and task ID used above:
+If you omit `--task` and `--context`, the CLI issues IDs and returns them as `taskId` and `contextId` in the response. To add another assignee to the same delegation, use a different assignee name and a new task ID, and pass the same value to `--context`.
+
+Commands that send or query (`send`, `reply`, `task`, `tasks`, `list`) print the response as one line of JSON on standard output. When the broker rejects a request, the JSON contains `"ok":false` and an error message, and the command exits with status 1. When the CLI itself detects a usage error, or cannot connect to the broker (including when the broker rejects the connection's `hello`), it prints nothing on standard output, writes the error to standard error, and exits with a non-zero status. If you give `send`, `reply`, or `task start` their required flags but omit the message body, they read standard input until EOF (up to 768 KiB) and use it as the body, minus one trailing newline. This lets you pipe in a long body, but from a terminal the command waits for input.
+
+## Launching Codex with the MCP server
+
+After registering the task, Opus runs the following command in the background. Codex receives the request in its startup prompt. Pass the assignee name and task ID used at registration to `agentbus mcp`.
 
 ```sh
 codex exec \
   -c "mcp_servers.agentbus.command=\"$PWD/agentbus\"" \
-  -c 'mcp_servers.agentbus.args=["mcp","--name","codex-1","--task","review-1"]' \
+  -c 'mcp_servers.agentbus.args=["mcp","--name","codex-1","--task","cli-review-1"]' \
   -c 'mcp_servers.agentbus.default_tools_approval_mode="approve"' \
   -c 'mcp_servers.agentbus.tool_timeout_sec=330' \
-  'Compare the CLI flags with the design document and report any differences.
-   Check the agentbus inbox at each milestone, ask when you need a decision,
-   and finish with complete or fail. If you receive a cancel request, stop and call cancel_ack.'
+  'Compare the CLI arguments with the design document and report any differences.
+   Check the agentbus inbox at each milestone, and send progress with report.
+   Use ask when you need a decision. Call complete when done, or fail if you cannot continue.
+   If you receive a cancel request, stop working and call cancel_ack.'
 ```
 
-`default_tools_approval_mode` lets Codex call the agentbus tools without per-call approval. `tool_timeout_sec` must exceed the 300-second limit on waiting for an answer to `ask`.
+`default_tools_approval_mode` lets Codex call this MCP server's tools without per-call approval. Set `tool_timeout_sec` to 330 seconds, longer than the 300-second limit on waiting for an answer to `ask`.
 
-Answer a question with the `taskId` and `messageId` shown by `watch`, send a course correction to one task or to every open task of the delegation, and check the state:
+## Instructions, replies, and status from Opus
+
+Send an instruction to one assignee with `--task`. Send a shared instruction with `--to @context` to the assignees of every open task in the given context. An assignee whose mailbox is full does not receive it and is marked `full` in the response's `results`. If more than 64 assignees match, the whole request is rejected with `too many recipients (max 64)`.
 
 ```sh
-./agentbus reply --as opus --task review-1 --to-message '<messageId>' 'Only check the required flags.'
-./agentbus send --as opus --task review-1 'Also check the reply command.'
-./agentbus send --as opus --to @context --context review 'Include file names in your reports.'
+./agentbus send --as opus --task cli-review-1 'Also check the required arguments of reply.'
+./agentbus send --as opus --to @context --context cli-review 'Include the names of the files you checked in your reports.'
+```
+
+To answer a question, pass the question's `taskId` shown by `watch` to `--task`, and the `messageId` on the same line to `--to-message`.
+
+```sh
+./agentbus reply --as opus --task cli-review-1 --to-message '<messageId of the question>' 'Only cover the required arguments.'
+```
+
+`tasks` shows the state of each task, and `list` shows the participants and whether each has a receiving connection (the one `watch` or `agentbus mcp` holds). `tasks --active` shows only tasks that have not reached a terminal state.
+
+```sh
+./agentbus tasks
 ./agentbus tasks --active
 ./agentbus list
 ```
 
-Commands that send or query print the broker's response as one line of JSON. When the broker rejects a request, the JSON contains `"ok":false` and the command exits with status 1. `send`, `reply`, and `task start` read the message body from standard input when it is omitted.
+To cancel work in progress, ask the assignee to cancel. The cancellation is final when the assignee stops working and calls `cancel_ack`.
 
-`scripts/e2e-codex.sh` (requires zsh) runs one task end to end through `codex exec` and exits non-zero on failure.
+```sh
+./agentbus task cancel --as opus --task cli-review-1 'The scope changed. Please stop working.'
+```
+
+If `codex exec` exits while its task is still open, Opus closes the task with `task close`. Use `--state failed` for an abnormal exit, and `--state canceled` to finalize a cancellation.
+
+```sh
+./agentbus task close --as opus --task cli-review-1 --state failed 'Codex exited abnormally before reporting completion.'
+```
+
+## End-to-end check
+
+`scripts/e2e-codex.sh` (requires zsh) checks that `codex exec` completes one task through MCP, and exits non-zero on failure. You can set the locations of the `agentbus` and `codex` binaries with the environment variables `AGENTBUS_BIN` and `CODEX_BIN`.
+
+```sh
+./scripts/e2e-codex.sh
+```
+
+## Logs
+
+The broker logs messages and task operations to `~/.agentbus/logs/YYYY-MM-DD.jsonl`, one file per local date. You can change the directory with `--log-dir` when starting the broker.
 
 ## License
 

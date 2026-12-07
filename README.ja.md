@@ -15,7 +15,7 @@ agentbus を使うと、作業中の Codex と Claude Code のあいだで、次
 - **取り消し**: Claude Code が取り消しを要求すると、Codex は作業を止めて応答します。
 - **複数の Codex の並行作業**: Codex 2体以上に別々の作業を同時に任せ、それぞれの状態（作業中、回答待ち、完了など）を追えます。
 
-結果を一度受け取れば済む調査、レビュー、単発の実装なら、従来の単発の委譲で足ります。agentbus は、途中で判断を仰がれそうな委譲や、作業中に方針を変える可能性がある委譲、複数の Codex への同時の委譲で使います。
+結果を一度受け取れば済む調査、レビュー、小さな単発の実装なら、従来の単発の委譲で足ります。agentbus は、途中で判断を仰がれそうな委譲や、作業中に方針を変える可能性がある委譲、複数の Codex への同時の委譲で使います。
 
 ## Claude Code で使い始める
 
@@ -50,7 +50,11 @@ agentbus を使うと、作業中の Codex と Claude Code のあいだで、次
 
 ## 仕組み
 
-agentbus は、同じホストで動くエージェント同士の通信を中継するブローカーです。通信には Unix ドメインソケットを使います。Codex は MCP サーバ `agentbus mcp` のツール（`ask`、`report`、`inbox`、`complete`、`fail`、`cancel_ack`）で、Claude Code は CLI（`watch`、`reply`、`send`、`task` など）でブローカーとやり取りします。[設計書](docs/design.md) にプロトコルとタスクの状態遷移を記載しています。
+agentbus は、同じホストで動くエージェント同士の通信を中継するブローカーです。メッセージは、Unix ドメインソケット上で、改行区切りの JSON としてやり取りします。[設計書](docs/design.md) に、プロトコルと、A2A のタスク状態に沿ったタスクの状態遷移を記載しています。
+
+- **Codex 側**: `agentbus mcp` は、Codex が読み込む stdio の MCP サーバです。6つのツールを提供します。`ask`（質問を送り、回答を待つ）、`report`（進捗の報告）、`inbox`（方針修正と取り消し要求の受け取り）、`complete`、`fail`、`cancel_ack` です。
+- **Opus 側**: Opus は `agentbus watch` を Monitor ツールで常駐させるので、Codex からのメッセージは1件ずつ通知として届きます。回答や指示には、短時間で終わる CLI のコマンド（`reply`、`send`、`task start`、`task cancel`、`task close`、`tasks`、`list`）を使います。
+- **ブローカー**: `agentbus daemon` は、タスクごとの状態（`submitted`、`working`、`input-required`、`completed`、`failed`、`canceled`）を管理します。タスク内のメッセージは宛先を自動で決めて配送し、`--to @context` では同じ委譲の未終了のタスク全員に一斉に送ります。回答のない質問は、期限が来たら打ち切ります。
 
 以下の節では、スキルを使わずに CLI を手で操作する方法を説明します。
 
@@ -67,13 +71,13 @@ go build -o agentbus ./cmd/agentbus
 
 ## Opus での受信とタスク登録
 
-Opus の Monitor ツールで次のコマンドを起動します。以降、Codex から質問や進捗が届くと、`watch` がメッセージを標準出力に 1 行ずつ JSON で表示します。
+Opus の Monitor ツールで次のコマンドを起動します（手で試すなら2つ目の端末で起動します）。以降、Codex から質問や進捗が届くと、`watch` がメッセージを標準出力に 1 行ずつ JSON で表示します。
 
 ```sh
 ./agentbus watch --as opus
 ```
 
-Opus の Bash ツールで担当者と依頼内容を登録します。この例ではタスク ID を `cli-review-1`、関連するタスクをまとめるコンテキスト ID を `cli-review` とします。
+Opus の Bash ツールで（手で試すなら3つ目の端末で）担当者と依頼内容を登録します。この例ではタスク ID を `cli-review-1`、関連するタスクをまとめるコンテキスト ID を `cli-review` とします。
 
 ```sh
 ./agentbus task start --as opus --assignee codex-1 --task cli-review-1 --context cli-review \
@@ -104,7 +108,7 @@ codex exec \
 
 ## Opus からの指示、返信、状態確認
 
-個別の指示は `--task` で担当者に送ります。共通の指示は `--to @context` で、指定したコンテキスト内の未終了タスクの担当者全員に送ります。メールボックスが満杯の担当者には届かず、その担当者は応答の `results` に `full` と示されます。ただし、該当する担当者が64人を超えると、要求全体が `too many recipients` で拒否されます。
+個別の指示は `--task` で担当者に送ります。共通の指示は `--to @context` で、指定したコンテキスト内の未終了タスクの担当者全員に送ります。メールボックスが満杯の担当者には届かず、その担当者は応答の `results` に `full` と示されます。ただし、該当する担当者が64人を超えると、要求全体が `too many recipients (max 64)` で拒否されます。
 
 ```sh
 ./agentbus send --as opus --task cli-review-1 'reply の必須引数も確認してください。'
@@ -117,7 +121,7 @@ codex exec \
 ./agentbus reply --as opus --task cli-review-1 --to-message '<質問の messageId>' '必須引数だけを対象にしてください。'
 ```
 
-タスクごとの状態は `tasks` で、参加者とその接続状況は `list` で確認できます。`tasks --active` は、終端以外のタスクだけを表示します。
+タスクごとの状態は `tasks` で、参加者と、それぞれに受信用の接続（`watch` や `agentbus mcp` が張る接続）があるかどうかは `list` で確認できます。`tasks --active` は、終端以外のタスクだけを表示します。
 
 ```sh
 ./agentbus tasks
