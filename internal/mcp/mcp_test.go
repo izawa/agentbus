@@ -14,6 +14,7 @@ import (
 	"github.com/izawa/agentbus/internal/broker"
 	"github.com/izawa/agentbus/internal/client"
 	"github.com/izawa/agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/version"
 )
 
 type env struct {
@@ -205,6 +206,9 @@ func TestStartSendsWorkingAndListsTools(t *testing.T) {
 	p := runMCP(t, e, "codex-1", "T1")
 	p.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18"}})
 	p.read(1)
+	if want := `"serverInfo":{"name":"agentbus","version":"` + version.Current + `"}`; !strings.Contains(p.out.Text(), want) {
+		t.Fatalf("initialize does not report %s: %s", want, p.out.Text())
+	}
 	p.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
 	p.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	p.read(2)

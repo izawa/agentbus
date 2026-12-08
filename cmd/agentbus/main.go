@@ -12,6 +12,7 @@
 //	agentbus tasks [--active]
 //	agentbus list
 //	agentbus mcp --name NAME --task ID [--socket PATH]   stdio の MCP サーバ（担当者用）
+//	agentbus version
 //
 // send、reply、task start は、TEXT がなければ標準入力を読む。
 package main
@@ -32,6 +33,7 @@ import (
 	"github.com/izawa/agentbus/internal/client"
 	"github.com/izawa/agentbus/internal/mcp"
 	"github.com/izawa/agentbus/internal/protocol"
+	"github.com/izawa/agentbus/internal/version"
 )
 
 const watchWaitMs = 30_000
@@ -58,6 +60,8 @@ func main() {
 		err = runQuery("list", protocol.OpList, os.Args[2:])
 	case "mcp":
 		err = runMCP(os.Args[2:])
+	case "version":
+		err = runVersion(os.Args[2:], os.Stdout)
 	default:
 		usage()
 	}
@@ -68,8 +72,18 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|reply|watch|task start|task cancel|task close|tasks|list|mcp [flags]")
+	fmt.Fprintln(os.Stderr, "usage: agentbus daemon|send|reply|watch|task start|task cancel|task close|tasks|list|mcp|version [flags]")
 	os.Exit(2)
+}
+
+func runVersion(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("version", flag.ExitOnError)
+	fs.Parse(args)
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	_, err := fmt.Fprintln(out, version.Current)
+	return err
 }
 
 func baseDir() string {

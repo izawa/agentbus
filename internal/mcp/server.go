@@ -13,6 +13,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/izawa/agentbus/internal/version"
 )
 
 // busyWait は、実行中のツール呼び出しが終わるのを待つ時間。過ぎたら busy を返す。
@@ -128,7 +130,7 @@ func (s *server) handle(req rpcRequest) {
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": negotiate(p.ProtocolVersion),
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "agentbus", "version": "0.1.3"},
+			"serverInfo":      map[string]any{"name": "agentbus", "version": version.Current},
 			"instructions":    instructions,
 		})
 	case "tools/list":
