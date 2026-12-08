@@ -58,7 +58,7 @@ agentbus を使うと、作業中の Codex と Claude Code のあいだで、次
 
 プラグインと実行ファイルは、別々に更新します。どちらの更新が必要かは、[リリースノート](https://github.com/izawa/agentbus/releases)で確かめてください。
 
-1. プラグインは、Claude Code の `/plugin` から更新するか、ターミナルで次のコマンドを実行します。新しいスキルは Claude Code の次の起動時に読み込まれるので、開いているセッションは起動し直します。
+1. プラグインは、Claude Code の `/plugin` から更新するか、ターミナルで次のコマンドを実行します。新しいスキルは、Claude Code の次の起動時に読み込まれます。開いているセッションでは、`/reload-plugins` を実行するか、Claude Code を起動し直します。`/reload-plugins` は手元に入っている版を読み込み直すだけなので、更新の代わりにはならず、更新の後に実行します。
 
    ```sh
    claude plugin marketplace update agentbus

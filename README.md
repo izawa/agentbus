@@ -58,7 +58,7 @@ The skill starts a broker for each delegation, launches Codex, answers its quest
 
 The plugin and the binary are updated separately. Check the [release notes](https://github.com/izawa/agentbus/releases) to see which of them need updating.
 
-1. Update the plugin from `/plugin` in Claude Code, or run these commands in a terminal. Claude Code loads the new skill the next time it starts, so restart any session that is already open.
+1. Update the plugin from `/plugin` in Claude Code, or run these commands in a terminal. Claude Code loads the new skill the next time it starts. In a session that is already open, run `/reload-plugins` or restart Claude Code. `/reload-plugins` only reloads the version already installed, so run it after the update, not instead of it.
 
    ```sh
    claude plugin marketplace update agentbus
