@@ -40,7 +40,7 @@ AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
 RUN=$(mktemp -d /tmp/agentbus.XXXXXX) && chmod 700 "$RUN" && echo "$RUN"
 ```
 
-何も表示されずに失敗した場合は、先へ進みません。ブローカーは Bash ツールの `run_in_background: true` で起動し、ターンをまたいで動かし続けます。
+何も表示されずに失敗した場合は、先へ進みません。ブローカーは Bash ツールの `run_in_background: true` で起動し、ターンをまたいで動かし続けます。`timeout` には 7200000（2時間。既定の設定での上限）を指定します。対話型のセッションではバックグラウンドのコマンドに期限はありませんが、`claude -p` などの無人のセッションでは期限があり、指定しないと10分から30分で止められるためです。無人のセッションで使うときは、委譲全体が2時間以内に終わる大きさに作業を分けます。
 
 ```bash
 AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; exec "$AB" daemon --socket "$RUN/bus.sock" --log-dir "$RUN/logs"
@@ -50,7 +50,7 @@ AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; exec "$AB" daemon --socket "$R
 
 ### 2. Monitor で受信口を常駐させる
 
-Codex を起動する前に、Monitor ツールで次のコマンドを起動します。`timeout_ms` は上限の 1800000 にします。
+Codex を起動する前に、Monitor ツールで次のコマンドを起動します。`timeout_ms` は上限の 1800000（30分）にします。`claude -p` で1つのプロンプトを渡して動かしている場合は、上限が10分に切り詰められます。委譲がこれより長くかかるときは、下の手順で張り直します。
 
 ```bash
 set -o pipefail; AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX; "$AB" watch --socket "$RUN/bus.sock" --as claude 2>>"$RUN/watch.err" | tee -a "$RUN/watch.jsonl"
@@ -63,7 +63,7 @@ Codex からのメッセージは1行の JSON として通知されます。長�
 Monitor が止まったら、次のように対処します。
 
 - 期限で止まった場合は、手順8の終了条件を満たしていなければ、同じコマンドで張り直します。止まっていた間に届いたメッセージはブローカーの受信箱に残っており、張り直すと通知されます。
-- 期限より前に終了コード0以外で止まった場合は、`$RUN/watch.err` を読みます。ブローカーが止まっていれば手順1からやり直します。
+- 期限より前に終了コード0以外で止まった場合は、`$RUN/watch.err` を読みます。ブローカーが止まっていれば、Codex をまだ起動していない段階なら手順1からやり直します。Codex を起動した後なら、手順5の「期限で止められた場合」と同じく、残りのプロセスを止めて利用者に報告します。
 
 ### 3. タスクを登録する
 
@@ -91,7 +91,7 @@ AB="/path/to/agentbus"; RUN=/tmp/agentbus.XXXXXX
 - 検証の方法。Codex のサンドボックスでは Unix ドメインソケットの bind が拒否されるので、ソケットを使うテストは委譲元が実行すると書きます。
 - 文体の指定がある場合は、文書とコードコメントを分けて書きます。
 
-Codex は Bash ツールの `run_in_background: true` で、担当者ごとに起動します。起動スクリプトは、依頼文が読めないか空の場合、Codex を起動せずに終了コード2で終わります。Codex が終了すると、バックグラウンドタスクの完了通知が届きます。
+Codex は Bash ツールの `run_in_background: true` で、担当者ごとに起動します。手順1と同じ理由で、`timeout` には 7200000 を指定します。ブローカーか Codex が期限で止められた場合は、その場で起動し直して続けようとしません。ブローカーを起動し直すとタスクの状態が失われ、同じ担当者名を再利用すると古い MCP サーバと競合するためです。残っている Codex とブローカーを止め、`$RUN` と worktree を残したまま、どこまで進んだかを利用者に報告します。起動スクリプトは、依頼文が読めないか空の場合、Codex を起動せずに終了コード2で終わります。Codex が終了すると、バックグラウンドタスクの完了通知が届きます。
 
 ファイルを変更しない作業（sandbox は `read-only`）の例です。
 
@@ -112,13 +112,15 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
 
 依頼者としての操作には、すべて `--socket "$RUN/bus.sock" --as claude` を付けます。`send` と `reply` も、本文の引数を省くと標準入力を読むので、必ず渡します。
 
+- **着手**（本文のない `"state":"working"`）: Codex の MCP サーバがブローカーに接続したときに、自動で送られます。担当者が作業を始めた合図として扱い、返信は要りません。着手の直後に送った方針修正は、Codex が次に `inbox` を呼んだときに届きます。取り消しは、次の `inbox` か `ask` で届きます。
+
 - **質問**（`"state":"input-required"`）: 同じ行の `taskId` と `messageId` を使い、`reply` で答えます。`send` では質問の待機が解除されません。Codex は最長300秒しか待たないので、質問には先に答えます。期限を過ぎてから答えた場合、回答は通常のメッセージとして届き、Codex は次の `inbox` で読みます。
 
   ```bash
   "$AB" reply --socket "$RUN/bus.sock" --as claude --task <taskId> --to-message <messageId> "（回答）"
   ```
 
-- **進捗報告**（`"state":"working"`）: 判断が要る内容のときだけ対応します。
+- **進捗報告**（本文のある `"state":"working"`）: 判断が要る内容のときだけ対応します。
 - **方針修正**: 1人宛てと全員宛ては、次のように送ります。`@context` の応答の `results` に `full` があれば、その担当者には届いていません。`@context` は、同じコンテキストの未終了の担当者が64人を超えると、全員分を拒否します。
 
   ```bash
@@ -139,7 +141,7 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
   RUN=/tmp/agentbus.XXXXXX; git -C "$RUN/wt-codex-1" add -A && git -C "$RUN/wt-codex-1" diff --cached --binary HEAD >"$RUN/codex-1.patch"
   ```
 
-  パッチを読んでレビューし、取り込むと決めてから、別の呼び出しで元のチェックアウトに当てます。`--3way` は `--index` を含むので、対象のファイルに未ステージの変更があると失敗し、成功すると取り込んだ変更はステージされた状態になります。
+  パッチを読んでレビューし、取り込むと決めてから、別の呼び出しで元のチェックアウトに当てます。`--3way` は `--index` を含むので、対象のファイルに未ステージの変更があると失敗し、成功すると取り込んだ変更はステージされた状態になります。新規ファイルについては `Falling back to direct application...` と表示されます。元になる版がないための通常の表示で、それ自体はエラーではありません。取り込めたかどうかは、`git apply` の終了コードが0であることと、次の確認で判断します。
 
   ```bash
   RUN=/tmp/agentbus.XXXXXX; git -C "<元のチェックアウト>" apply --3way "$RUN/codex-1.patch"
@@ -161,4 +163,10 @@ RUN=/tmp/agentbus.XXXXXX; "${CLAUDE_SKILL_DIR}/run-codex.sh" --socket "$RUN/bus.
 RUN=/tmp/agentbus.XXXXXX; grep -h '"taskId":"<taskId>"' "$RUN"/logs/*.jsonl | grep -E '"state":"(completed|failed|canceled)"'
 ```
 
-確かめたら、Monitor、ブローカーの順に TaskStop で止めます。worktree は、取り込んだ後に `git worktree remove --force "$RUN/wt-codex-1"` と `git branch -D <branch>` で片付けます。取り込めなかった変更があるときや、失敗を調べるときは、`$RUN`（ログ、`watch.jsonl`、`watch.err`、`out/`）を残します。
+確かめたら、Monitor、ブローカーの順に TaskStop で止めます。worktree は、取り込んだ後に `git worktree remove --force "$RUN/wt-codex-1"` と `git branch -D <branch>` で片付けます。取り込めなかった変更があるときや、失敗を調べるときは、`$RUN`（ログ、`watch.jsonl`、`watch.err`、`out/`）を残し、その場所を利用者に伝えます。次の条件がすべて成り立つときは、`rm -rf "$RUN"` で消します。
+
+- 失敗したタスクがなく、取り込むと決めた変更をすべて取り込んである。
+- 各担当者の最終回答（`$RUN/out/codex-N-last.md`）を読み、利用者に伝える内容を回収してある。
+- `RUN` の値が、手順1で表示されたこの委譲のパスと一致している。
+- `git -C "<元のチェックアウト>" worktree list` に、`$RUN` の下の worktree が残っていない。macOS では `/tmp` が `/private/tmp` と表示されるので、`cd "$RUN" && pwd -P` で得た実パスと照合します。
+- ログを残すよう利用者に頼まれていない。
