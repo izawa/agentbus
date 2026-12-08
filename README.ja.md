@@ -33,6 +33,12 @@ agentbus を使うと、作業中の Codex と Claude Code のあいだで、次
    go install github.com/izawa/agentbus/cmd/agentbus@latest
    ```
 
+   入った版は `agentbus version` で確かめられます。コマンドが見つからない場合は、Go のインストール先（`go env GOBIN`。空なら `$(go env GOPATH)/bin`）が `PATH` に入っていません。スキルはこの場所も探すので、そのままでも動きます。古い版や使い方の説明が表示される場合（v0.1.3 以前には `version` がありません）は、`PATH` で別の `agentbus` が先に見つかっており、スキルもそちらを使います。`PATH` の順序を直すか、環境変数 `AGENTBUS_BIN` に新しい実行ファイルを指定してください。
+
+   ```sh
+   agentbus version
+   ```
+
 2. Claude Code で、このリポジトリをマーケットプレイスとして追加し、プラグインを入れます。
 
    ```text

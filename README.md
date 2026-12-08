@@ -33,6 +33,12 @@ Requirements:
    go install github.com/izawa/agentbus/cmd/agentbus@latest
    ```
 
+   Check the installed version with `agentbus version`. If the command is not found, Go's install directory (`go env GOBIN`, or `$(go env GOPATH)/bin` if that is empty) is not on your `PATH`. The skill also looks in that directory, so it still works. If it prints an older version or a usage message (v0.1.3 and earlier have no `version` command), another `agentbus` comes first on your `PATH`, and the skill would use it too. Fix the order of `PATH`, or set `AGENTBUS_BIN` to the new binary.
+
+   ```sh
+   agentbus version
+   ```
+
 2. In Claude Code, add this repository as a marketplace and install the plugin:
 
    ```text
