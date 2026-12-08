@@ -54,6 +54,28 @@ agentbus を使うと、作業中の Codex と Claude Code のあいだで、次
 
 スキルは、委譲ごとにブローカーを起動し、Codex を起動して質問に答え、終わったら結果を確かめて後始末をします。手順は [skills/agentbus/SKILL.md](skills/agentbus/SKILL.md) にあります。agentbus と codex は、環境変数 `AGENTBUS_BIN` と `CODEX_BIN`、PATH、既定のインストール先（agentbus は Go のインストール先、codex は `~/.local/bin`）の順に探します。
 
+## 更新する
+
+プラグインと実行ファイルは、別々に更新します。どちらの更新が必要かは、[リリースノート](https://github.com/izawa/agentbus/releases)で確かめてください。
+
+1. プラグインは、Claude Code の `/plugin` から更新するか、ターミナルで次のコマンドを実行します。新しいスキルは Claude Code の次の起動時に読み込まれるので、開いているセッションは起動し直します。
+
+   ```sh
+   claude plugin marketplace update agentbus
+   claude plugin update agentbus@agentbus
+   ```
+
+2. 前回のインストール以降に実行ファイルが変わっている場合は、入れ直してから、入った版を確かめます。
+
+   ```sh
+   go install github.com/izawa/agentbus/cmd/agentbus@latest
+   agentbus version
+   ```
+
+   コマンドが見つからない場合や、古い版や使い方の説明が表示される場合は、「[Claude Code で使い始める](#claude-code-で使い始める)」の手順1を参照してください。環境変数 `AGENTBUS_BIN` を指定している場合、スキルはその実行ファイルを使います。版は `"$AGENTBUS_BIN" version` で確かめられます。
+
+新しいリリースの通知を受け取るには、GitHub のこのリポジトリのページで **Watch** → **Custom** → **Releases** を選びます。
+
 ## 仕組み
 
 agentbus は、同じホストで動くエージェント同士の通信を中継するブローカーです。メッセージは、Unix ドメインソケット上で、改行区切りの JSON としてやり取りします。[設計書](docs/design.md) に、プロトコルと、A2A のタスク状態に沿ったタスクの状態遷移を記載しています。

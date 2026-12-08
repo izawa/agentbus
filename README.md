@@ -54,6 +54,28 @@ Requirements:
 
 The skill starts a broker for each delegation, launches Codex, answers its questions, checks the results, and cleans up afterwards. See [skills/agentbus/SKILL.md](skills/agentbus/SKILL.md) for the procedure (in Japanese; Claude Code reads it, not you). The skill looks for `agentbus` and `codex` in the environment variables `AGENTBUS_BIN` and `CODEX_BIN`, then on `PATH`, then in the default install locations (Go's install directory for agentbus, `~/.local/bin` for codex).
 
+## Updating
+
+The plugin and the binary are updated separately. Check the [release notes](https://github.com/izawa/agentbus/releases) to see which of them need updating.
+
+1. Update the plugin from `/plugin` in Claude Code, or run these commands in a terminal. Claude Code loads the new skill the next time it starts, so restart any session that is already open.
+
+   ```sh
+   claude plugin marketplace update agentbus
+   claude plugin update agentbus@agentbus
+   ```
+
+2. If the binary has changed since you last installed it, reinstall it and check its version:
+
+   ```sh
+   go install github.com/izawa/agentbus/cmd/agentbus@latest
+   agentbus version
+   ```
+
+   If the command is not found, or it prints an older version or a usage message, see step 1 of [Quick start in Claude Code](#quick-start-in-claude-code). If you set `AGENTBUS_BIN`, the skill uses that binary; check it with `"$AGENTBUS_BIN" version`.
+
+To be notified of new releases, choose **Watch** → **Custom** → **Releases** on this repository's GitHub page.
+
 ## How it works
 
 agentbus is a broker that relays messages between agents running on the same host. Messages travel over a Unix domain socket as newline-delimited JSON. The [design document](docs/design.md) (in Japanese) describes the protocol and the task state machine, which follows the task states of A2A.
