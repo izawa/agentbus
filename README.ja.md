@@ -1,5 +1,7 @@
 # agentbus
 
+[![test](https://github.com/izawa/agentbus/actions/workflows/test.yml/badge.svg)](https://github.com/izawa/agentbus/actions/workflows/test.yml)
+
 [English](README.md) | 日本語
 
 agentbus は、Claude Code から Codex への委譲を、作業の途中でも対話できるようにするブローカーと Claude Code プラグインです。

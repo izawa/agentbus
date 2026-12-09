@@ -1,5 +1,7 @@
 # agentbus
 
+[![test](https://github.com/izawa/agentbus/actions/workflows/test.yml/badge.svg)](https://github.com/izawa/agentbus/actions/workflows/test.yml)
+
 English | [日本語](README.ja.md)
 
 agentbus is a broker and a Claude Code plugin that lets Claude Code stay in conversation with Codex while Codex works on a delegated task.
